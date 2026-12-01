@@ -385,4 +385,61 @@ describe('API service — session-scoped fallback on legacy 403', () => {
     expect(out).toBe(crispPng);
     expect(out.type).toBe('image/png');
   });
+
+  it('recovers from HTTP 504 on updateLabResults by verifying and predicting via stateless backend endpoints', async () => {
+    localStorageMock.getItem.mockImplementation((key) => {
+      if (key === 'mediagent_token') return 'tok-user-504';
+      if (key === 'mediagent_doctor') return JSON.stringify({ id: 'DOC-504' });
+      return null;
+    });
+
+    const api = await import('./api.js');
+    const { saveSessionReport, clearSessionReportCache } = await import('./sessionReportFallback.js');
+    clearSessionReportCache();
+
+    const labs = [
+      { testName: 'Pregnancies', normalizedName: 'pregnancies', value: 3, units: 'count' },
+      { testName: 'Plasma Glucose', normalizedName: 'glucose', value: 148, units: 'mg/dL' },
+      { testName: 'Diastolic BP', normalizedName: 'diastolic_bp', value: 78, units: 'mmHg' },
+      { testName: 'Triceps Skinfold', normalizedName: 'skin_fold', value: 32, units: 'mm' },
+      { testName: '2-Hour Insulin', normalizedName: 'insulin', value: 135, units: 'uU/mL' },
+      { testName: 'BMI', normalizedName: 'bmi', value: 31.4, units: 'kg/m2' },
+      { testName: 'Pedigree', normalizedName: 'pedigree', value: 0.584, units: 'score' },
+      { testName: 'Age', normalizedName: 'age', value: 45, units: 'years' }
+    ];
+
+    saveSessionReport({
+      id: 'REP-504-TEST',
+      filename: 'test.png',
+      disease: 'diabetes',
+      status: 'EXTRACTED_PENDING_VERIFICATION',
+      labResults: labs
+    });
+
+    mockFetch
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Gateway timeout' }), { status: 504 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            disease: 'diabetes',
+            status: 'SUCCESS',
+            predictedOutcome: 'Positive',
+            rawTargetClass: 1,
+            estimatedProbability: 0.72,
+            displayProbabilityPct: 72.0,
+            probabilityVector: { negative: 0.28, positive: 0.72 },
+            modelName: 'MediAgent Pima Diabetes Classifier',
+            modelVersion: 'v2.0.0-pima-diabetes'
+          }),
+          { status: 200 }
+        )
+      );
+
+    const res = await api.reportService.updateLabResults('REP-504-TEST', labs, 'diabetes');
+    expect(res.verificationStatus).toBe('VERIFIED');
+    expect(res.prediction.topPrediction.probability).toBe(72);
+
+    clearSessionReportCache();
+  });
 });

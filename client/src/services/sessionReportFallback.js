@@ -19,6 +19,13 @@
 const SESSION_STORAGE_KEY = 'mediagent_session_reports_v1';
 const memoryStore = new Map();
 
+export function isSessionFallbackError(err) {
+  if (!err) return false;
+  if ([403, 404, 408, 500, 502, 503, 504].includes(err.status)) return true;
+  if (err.code === 'CLIENT_TIMEOUT' || err.code === 'SERVICE_UNAVAILABLE') return true;
+  return /timed?\s*out|waking\s*up/i.test(err.message || '');
+}
+
 function parseNumericValue(val) {
   if (val === null || val === undefined || val === '') return null;
   if (typeof val === 'number') return Number.isFinite(val) ? val : null;
@@ -771,7 +778,7 @@ export async function runStatelessPrediction(report, disease = 'diabetes', reque
       body: JSON.stringify({ disease: dKey, ...readiness.featureValues })
     });
   } catch (err) {
-    if (err.status === 404) {
+    if (err.status === 404 || err.status === 500) {
       rawMl = await requestFn(`/ml/predict/${dKey}`, {
         method: 'POST',
         body: JSON.stringify({ disease: dKey, features: readiness.featureValues })
@@ -995,7 +1002,7 @@ export async function resolveXaiWithFallback(reportId, disease, serverFetcher, r
         return serverXai;
       }
     } catch (err) {
-      if (!entry?.report || (err?.status && ![403, 404, 500].includes(err.status))) {
+      if (!entry?.report || !isSessionFallbackError(err)) {
         throw err;
       }
     }
@@ -1035,7 +1042,7 @@ export async function resolveEvidenceWithFallback(reportId, disease, serverFetch
       }
       if (!entry?.report) return serverEv;
     } catch (err) {
-      if (!entry?.report || (err?.status && ![403, 404, 500].includes(err.status))) {
+      if (!entry?.report || !isSessionFallbackError(err)) {
         throw err;
       }
     }
@@ -1051,7 +1058,7 @@ export async function resolveRiskAssessmentWithFallback(reportId, serverFetcher,
       const serverRisk = await serverFetcher(reportId);
       if (serverRisk) return serverRisk;
     } catch (err) {
-      if (!entry?.report || (err?.status && ![403, 404, 500].includes(err.status))) {
+      if (!entry?.report || !isSessionFallbackError(err)) {
         throw err;
       }
     }
@@ -1066,7 +1073,7 @@ export async function resolveRiskSummaryWithFallback(reportId, serverSummaryFetc
       const res = await serverSummaryFetcher(reportId);
       if (res && res.risk) return res;
     } catch (err) {
-      if (!entry?.report || (err?.status && ![403, 404, 500].includes(err.status))) {
+      if (!entry?.report || !isSessionFallbackError(err)) {
         throw err;
       }
     }
@@ -1082,7 +1089,7 @@ export async function submitReviewWithFallback(payload, serverSubmitter) {
     try {
       return await serverSubmitter(payload);
     } catch (err) {
-      if (!entry?.report || (err?.status && ![403, 404, 500].includes(err.status))) {
+      if (!entry?.report || !isSessionFallbackError(err)) {
         throw err;
       }
     }

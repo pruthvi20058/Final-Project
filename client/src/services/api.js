@@ -384,7 +384,7 @@ export const reportService = {
 
   async getById(id, disease = null) {
     if (!id) throw new Error('Report ID is required');
-    const { getSessionReportEntry, saveSessionReport, computeLocalModelReadiness } =
+    const { getSessionReportEntry, saveSessionReport, computeLocalModelReadiness, isSessionFallbackError } =
       await import('./sessionReportFallback.js');
 
     if (String(id).startsWith('REP-LOCAL-')) {
@@ -406,7 +406,7 @@ export const reportService = {
       saveSessionReport(report);
       return report;
     } catch (err) {
-      if (err && (err.status === 403 || err.status === 404)) {
+      if (isSessionFallbackError(err)) {
         const entry = getSessionReportEntry(id);
         if (entry && entry.report) {
           const activeDisease = disease || entry.report.disease || 'diabetes';
@@ -421,15 +421,33 @@ export const reportService = {
   },
 
   async updateLabResults(id, newLabResults, disease = 'diabetes') {
-    const { getSessionReportEntry, saveSessionReport, verifyAndPredictInSession } =
+    const { getSessionReportEntry, saveSessionReport, verifyAndPredictInSession, isSessionFallbackError } =
       await import('./sessionReportFallback.js');
 
     if (String(id).startsWith('REP-LOCAL-')) {
       return await verifyAndPredictInSession(id, newLabResults, disease, request);
     }
 
+    const entry = getSessionReportEntry(id);
+    let timerId = null;
     try {
-      const res = await _rawReportService.updateLabResults(id, newLabResults, disease);
+      const serverPromise = _rawReportService.updateLabResults(id, newLabResults, disease);
+      const res = entry
+        ? await Promise.race([
+            serverPromise,
+            new Promise((_, reject) => {
+              timerId = setTimeout(() => {
+                const tErr = new Error('Verification request timed out');
+                tErr.status = 504;
+                tErr.code = 'CLIENT_TIMEOUT';
+                reject(tErr);
+              }, 12000);
+            })
+          ]).finally(() => {
+            if (timerId) clearTimeout(timerId);
+          })
+        : await serverPromise;
+
       if (res && res.report) {
         saveSessionReport(
           res.report,
@@ -438,11 +456,8 @@ export const reportService = {
       }
       return res;
     } catch (err) {
-      if (err && (err.status === 403 || err.status === 404 || err.status === 500)) {
-        const entry = getSessionReportEntry(id);
-        if (entry && entry.report) {
-          return await verifyAndPredictInSession(id, newLabResults, disease, request);
-        }
+      if (isSessionFallbackError(err) && entry && entry.report) {
+        return await verifyAndPredictInSession(id, newLabResults, disease, request);
       }
       throw err;
     }
@@ -463,7 +478,8 @@ export const patientService = {
 export const predictionService = {
   async getPrediction(reportId, disease = 'diabetes') {
     if (!reportId) throw new Error('Report ID is required');
-    const { getSessionReportEntry, runStatelessPrediction } = await import('./sessionReportFallback.js');
+    const { getSessionReportEntry, runStatelessPrediction, isSessionFallbackError } =
+      await import('./sessionReportFallback.js');
     if (String(reportId).startsWith('REP-LOCAL-')) {
       const entry = getSessionReportEntry(reportId);
       const dKey = String(disease || entry?.report?.disease || 'diabetes').toLowerCase().trim();
@@ -478,7 +494,7 @@ export const predictionService = {
     try {
       data = await request(`/reports/${reportId}/prediction${query}`);
     } catch (err) {
-      if (err && (err.status === 403 || err.status === 404 || err.status === 500)) {
+      if (isSessionFallbackError(err)) {
         const entry = getSessionReportEntry(reportId);
         if (entry && entry.report) {
           const dKey = String(disease || entry.report.disease || 'diabetes').toLowerCase().trim();
@@ -525,7 +541,8 @@ export const predictionService = {
 
   async predict(reportId, disease = 'diabetes') {
     if (!reportId) throw new Error('Report ID is required');
-    const { getSessionReportEntry, runStatelessPrediction } = await import('./sessionReportFallback.js');
+    const { getSessionReportEntry, runStatelessPrediction, isSessionFallbackError } =
+      await import('./sessionReportFallback.js');
     if (String(reportId).startsWith('REP-LOCAL-')) {
       const entry = getSessionReportEntry(reportId);
       const out = await runStatelessPrediction(entry?.report, disease, request);
@@ -537,7 +554,7 @@ export const predictionService = {
         body: JSON.stringify({ disease })
       });
     } catch (err) {
-      if (err && (err.status === 403 || err.status === 404 || err.status === 500)) {
+      if (isSessionFallbackError(err)) {
         const entry = getSessionReportEntry(reportId);
         if (entry && entry.report) {
           const out = await runStatelessPrediction(entry.report, disease, request);
