@@ -1,24 +1,13 @@
 // MediAgent Central API Service connected to Express Backend & Trained ML Pipeline
 
-// In production, VITE_API_URL overrides the backend origin; otherwise hosted builds
-// route to the live Render backend and local dev uses the Vite /api proxy.
-const DEFAULT_RENDER_API = 'https://mediagent-backend-px17.onrender.com/api';
-
+// In production without VITE_API_URL, use same-origin /api so Vercel rewrites
+// proxy cleanly to the Render backend without browser CORS errors.
+// When VITE_API_URL is set, requests target that backend origin directly.
 const getApiBase = () => {
   if (import.meta.env.VITE_API_URL) {
     const raw = import.meta.env.VITE_API_URL.trim().replace(/\/+$/, '');
     return raw.endsWith('/api') ? raw : `${raw}/api`;
   }
-  if (
-    typeof window !== 'undefined' &&
-    window.location &&
-    window.location.hostname &&
-    window.location.hostname !== 'localhost' &&
-    window.location.hostname !== '127.0.0.1'
-  ) {
-    return DEFAULT_RENDER_API;
-  }
-  // Development & tests: use relative /api (Vite dev server proxies to localhost:3001)
   return '/api';
 };
 
