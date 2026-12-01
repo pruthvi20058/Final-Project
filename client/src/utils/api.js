@@ -1,10 +1,6 @@
-const API = (() => {
-  if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_API_URL) {
-    const raw = import.meta.env.VITE_API_URL.trim().replace(/\/+$/, '');
-    return raw.endsWith('/api') ? raw : `${raw}/api`;
-  }
-  return '/api';
-})();
+import { API_BASE } from '../services/api';
+
+const API = API_BASE;
 
 function getAuthToken() {
   try {

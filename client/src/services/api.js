@@ -1,13 +1,24 @@
 // MediAgent Central API Service connected to Express Backend & Trained ML Pipeline
 
-// In production, VITE_API_URL is set to the Render backend URL.
-// No hardcoded production URLs — only VITE_API_URL or relative /api for dev proxy.
+// In production, VITE_API_URL overrides the backend origin; otherwise hosted builds
+// route to the live Render backend and local dev uses the Vite /api proxy.
+const DEFAULT_RENDER_API = 'https://mediagent-backend-px17.onrender.com/api';
+
 const getApiBase = () => {
   if (import.meta.env.VITE_API_URL) {
     const raw = import.meta.env.VITE_API_URL.trim().replace(/\/+$/, '');
     return raw.endsWith('/api') ? raw : `${raw}/api`;
   }
-  // Development: use relative /api (Vite dev server proxies to localhost:3001)
+  if (
+    typeof window !== 'undefined' &&
+    window.location &&
+    window.location.hostname &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1'
+  ) {
+    return DEFAULT_RENDER_API;
+  }
+  // Development & tests: use relative /api (Vite dev server proxies to localhost:3001)
   return '/api';
 };
 
@@ -16,13 +27,16 @@ export const API_BASE = getApiBase();
 /**
  * Format an HTTP error response from auth/API endpoints into a clear message.
  * Distinguishes static-host routing errors (e.g. HTTP 405 when VITE_API_URL is unset)
- * from real backend credential or validation errors.
+ * and Render cold-start 502/503 responses from real backend credential or validation errors.
  */
 export function formatHttpError(res, data, defaultMessage = 'Request failed') {
   const apiMsg = typeof data?.error === 'string'
     ? data.error
     : (data?.error?.message || data?.message);
   if (apiMsg) return apiMsg;
+  if (res.status === 502 || res.status === 503) {
+    return `Backend service is waking up or temporarily unavailable (HTTP ${res.status}). Please wait ~30 seconds and try again.`;
+  }
   if (res.status === 405 || (res.status === 404 && API_BASE === '/api')) {
     return `Backend API is not connected (HTTP ${res.status} at ${API_BASE}). Set VITE_API_URL to your Render backend URL in Vercel Environment Variables and redeploy.`;
   }

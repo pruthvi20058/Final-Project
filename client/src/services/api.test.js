@@ -174,4 +174,11 @@ describe('API service — formatHttpError', () => {
     );
     expect(msg).toBe('Invalid email or password');
   });
+
+  it('identifies backend wake-up state on HTTP 503', async () => {
+    const api = await import('./api.js');
+    const msg = api.formatHttpError({ status: 503 }, null, 'Fallback');
+    expect(msg).toContain('waking up');
+    expect(msg).toContain('503');
+  });
 });

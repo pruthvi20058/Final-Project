@@ -106,6 +106,9 @@ export default function App() {
             localStorage.removeItem('mediagent_token');
             localStorage.removeItem('mediagent_doctor');
           }
+        } else {
+          // Non-blocking warm-up ping so free-tier Render backend wakes up while user views landing page
+          fetch(`${API_BASE}/health`).catch(() => {});
         }
       } catch {
         // Backend unreachable — still allow app to load, but no auth
