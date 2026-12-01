@@ -76,11 +76,18 @@ export function getCurrentSessionUserId() {
   }
 }
 
+function getBackingStorage() {
+  if (typeof localStorage !== 'undefined') return localStorage;
+  if (typeof sessionStorage !== 'undefined') return sessionStorage;
+  return null;
+}
+
 function readStorageEntries() {
   const result = {};
-  if (typeof sessionStorage !== 'undefined') {
+  const storage = getBackingStorage();
+  if (storage) {
     try {
-      const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+      const raw = storage.getItem(SESSION_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
@@ -99,11 +106,21 @@ function readStorageEntries() {
 
 function writeStorageEntry(storageKey, entry) {
   memoryStore.set(storageKey, entry);
-  if (typeof sessionStorage !== 'undefined') {
+  const storage = getBackingStorage();
+  if (storage) {
     try {
       const current = readStorageEntries();
       current[storageKey] = entry;
-      sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(current));
+      const keys = Object.keys(current);
+      if (keys.length > 25) {
+        keys
+          .sort((a, b) => String(current[a]?.updatedAt || '').localeCompare(String(current[b]?.updatedAt || '')))
+          .slice(0, keys.length - 25)
+          .forEach((oldestKey) => {
+            delete current[oldestKey];
+          });
+      }
+      storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(current));
     } catch {
       // ignore quota/security errors in restricted modes
     }
@@ -116,9 +133,13 @@ function makeStorageKey(userId, reportId) {
 
 export function clearSessionReportCache() {
   memoryStore.clear();
-  if (typeof sessionStorage !== 'undefined') {
+  for (const storeObj of [
+    typeof localStorage !== 'undefined' ? localStorage : null,
+    typeof sessionStorage !== 'undefined' ? sessionStorage : null
+  ]) {
+    if (!storeObj) continue;
     try {
-      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      storeObj.removeItem(SESSION_STORAGE_KEY);
     } catch {
       // ignore
     }
@@ -704,7 +725,7 @@ function normalizePredictionResponse(rawMl, report, disease) {
   const prediction = {
     id: `PRED-${report.id}-${dKey}`,
     reportId: report.id,
-    status: 'PREDICTION_AVAILABLE',
+    status: 'SUCCESS',
     disease: dKey,
     predictedOutcome: rawMl?.predictedOutcome || topTitle,
     rawTargetClass: rawMl?.rawTargetClass ?? 0,

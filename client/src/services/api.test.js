@@ -306,8 +306,21 @@ describe('API service — session-scoped fallback on legacy 403', () => {
 
     const verifyRes = await api.reportService.updateLabResults('REP-STATELESS-1', fullLabs, 'diabetes');
     expect(verifyRes.verificationStatus).toBe('VERIFIED');
-    expect(verifyRes.prediction.status).toBe('PREDICTION_AVAILABLE');
+    expect(verifyRes.prediction.status).toBe('SUCCESS');
     expect(verifyRes.prediction.topPrediction.probability).toBe(78);
+
+    // list() merges session-uploaded reports when backend GET /reports returns []
+    mockFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, reports: [] }), { status: 200 })
+    );
+    const listed = await api.reportService.list();
+    expect(listed.some((r) => r.id === 'REP-STATELESS-1')).toBe(true);
+
+    // getPrediction() returns SUCCESS cleanly on 403
+    mockFetch.mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Forbidden' }), { status: 403 }));
+    const predGet = await api.predictionService.getPrediction('REP-STATELESS-1', 'diabetes');
+    expect(predGet.status).toBe('SUCCESS');
+    expect(predGet.topPrediction.probability).toBe(78);
 
     // XAI -> resolved from verified prediction SHAP weights in 0..1 normalized scale
     const xaiRes = await api.sessionFallbackService.getXAI('REP-STATELESS-1', 'diabetes');

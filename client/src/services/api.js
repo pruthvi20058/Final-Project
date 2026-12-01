@@ -478,18 +478,19 @@ export const patientService = {
 export const predictionService = {
   async getPrediction(reportId, disease = 'diabetes') {
     if (!reportId) throw new Error('Report ID is required');
+    const safeDisease = typeof disease === 'string' && disease.trim() ? disease.trim() : null;
     const { getSessionReportEntry, runStatelessPrediction, isSessionFallbackError } =
       await import('./sessionReportFallback.js');
     if (String(reportId).startsWith('REP-LOCAL-')) {
       const entry = getSessionReportEntry(reportId);
-      const dKey = String(disease || entry?.report?.disease || 'diabetes').toLowerCase().trim();
+      const dKey = String(safeDisease || entry?.report?.disease || 'diabetes').toLowerCase().trim();
       if (entry && entry.predictionsByDisease && entry.predictionsByDisease[dKey]) {
         return entry.predictionsByDisease[dKey];
       }
       const out = await runStatelessPrediction(entry?.report, dKey, request);
       return out.prediction;
     }
-    const query = disease ? `?disease=${encodeURIComponent(disease)}` : '';
+    const query = safeDisease ? `?disease=${encodeURIComponent(safeDisease)}` : '';
     let data;
     try {
       data = await request(`/reports/${reportId}/prediction${query}`);
@@ -497,7 +498,7 @@ export const predictionService = {
       if (isSessionFallbackError(err)) {
         const entry = getSessionReportEntry(reportId);
         if (entry && entry.report) {
-          const dKey = String(disease || entry.report.disease || 'diabetes').toLowerCase().trim();
+          const dKey = String(safeDisease || entry.report.disease || 'diabetes').toLowerCase().trim();
           if (entry.predictionsByDisease && entry.predictionsByDisease[dKey]) {
             return entry.predictionsByDisease[dKey];
           }
@@ -541,24 +542,25 @@ export const predictionService = {
 
   async predict(reportId, disease = 'diabetes') {
     if (!reportId) throw new Error('Report ID is required');
+    const safeDisease = typeof disease === 'string' && disease.trim() ? disease.trim() : 'diabetes';
     const { getSessionReportEntry, runStatelessPrediction, isSessionFallbackError } =
       await import('./sessionReportFallback.js');
     if (String(reportId).startsWith('REP-LOCAL-')) {
       const entry = getSessionReportEntry(reportId);
-      const out = await runStatelessPrediction(entry?.report, disease, request);
-      return { success: true, prediction: out.prediction };
+      const out = await runStatelessPrediction(entry?.report, safeDisease, request);
+      return { success: true, status: 'SUCCESS', prediction: out.prediction, modelReadiness: out.readiness };
     }
     try {
       return await request(`/reports/${reportId}/predict`, {
         method: 'POST',
-        body: JSON.stringify({ disease })
+        body: JSON.stringify({ disease: safeDisease })
       });
     } catch (err) {
       if (isSessionFallbackError(err)) {
         const entry = getSessionReportEntry(reportId);
         if (entry && entry.report) {
-          const out = await runStatelessPrediction(entry.report, disease, request);
-          return { success: true, prediction: out.prediction };
+          const out = await runStatelessPrediction(entry.report, safeDisease, request);
+          return { success: true, status: 'SUCCESS', prediction: out.prediction, modelReadiness: out.readiness };
         }
       }
       throw err;
