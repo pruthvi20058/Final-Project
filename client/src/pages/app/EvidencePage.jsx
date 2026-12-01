@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import DemoBanner from '../../components/DemoBanner';
 import StatusBadge from '../../components/StatusBadge';
-import { evidenceService, reportService } from '../../services/api';
+import { reportService, sessionFallbackService } from '../../services/api';
 
 export default function EvidencePage({ predictionId, reportId = 'REP-9001', onNavigate }) {
   const [evidence, setEvidence] = useState(null);
@@ -15,7 +15,7 @@ export default function EvidencePage({ predictionId, reportId = 'REP-9001', onNa
         setErrorMsg(null);
         const activeId = reportId || (predictionId ? predictionId.replace('PRED-', '') : 'REP-9001');
         const r = await reportService.getById(activeId);
-        const data = await evidenceService.getEvidence(r?.id || activeId);
+        const data = await sessionFallbackService.getEvidence(r?.id || activeId, r?.disease || null);
         if (mounted && data) {
           if (r) setReport(r);
           setEvidence(data);

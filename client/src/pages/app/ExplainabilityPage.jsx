@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import DemoBanner from '../../components/DemoBanner';
 import SafetyDisclaimer from '../../components/SafetyDisclaimer';
-import { predictionService, reportService } from '../../services/api';
+import { reportService, sessionFallbackService } from '../../services/api';
 
 const DISEASES = [
   { id: 'diabetes', label: 'Diabetes Mellitus', icon: '🩺' },
@@ -38,7 +38,7 @@ export default function ExplainabilityPage({ predictionId, reportId = 'REP-9001'
           setSelectedDisease('diabetes');
         }
 
-        const data = await predictionService.getXAI(r?.id || activeId, activeDisease);
+        const data = await sessionFallbackService.getXAI(r?.id || activeId, activeDisease);
         if (mounted && data) {
           if (r) setReport(r);
           setXai(data);

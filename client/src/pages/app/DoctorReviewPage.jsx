@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import DemoBanner from '../../components/DemoBanner';
 import SafetyDisclaimer from '../../components/SafetyDisclaimer';
 import StatusBadge from '../../components/StatusBadge';
-import { reportService, predictionService, reviewService } from '../../services/api';
+import { reportService, predictionService, sessionFallbackService } from '../../services/api';
 
 export default function DoctorReviewPage({ reportId = 'REP-9001', doctor, notify, onNavigate }) {
   const [report, setReport] = useState(null);
@@ -67,7 +67,7 @@ export default function DoctorReviewPage({ reportId = 'REP-9001', doctor, notify
       return;
     }
 
-    await reviewService.submitReview({
+    await sessionFallbackService.submitReview({
       reportId: report.id,
       doctorId: doctor?.id || null,
       doctorName: doctor?.name || 'Unknown',

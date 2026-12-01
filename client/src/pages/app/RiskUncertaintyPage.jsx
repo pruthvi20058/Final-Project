@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import DemoBanner from '../../components/DemoBanner';
 import SafetyDisclaimer from '../../components/SafetyDisclaimer';
 import StatusBadge from '../../components/StatusBadge';
-import { riskService } from '../../services/api';
+import { sessionFallbackService } from '../../services/api';
 
 const SEVERITY_COLORS = {
   critical: '#ef4444',
@@ -30,7 +30,7 @@ export default function RiskUncertaintyPage({ reportId = 'REP-9001', onNavigate,
     try {
       setLoadError(null);
       // Use the risk assessment ID from reportId (or create a fresh assessment)
-      const res = await riskService.getRiskAssessment(reportId);
+      const res = await sessionFallbackService.getRiskAssessment(reportId);
       if (res) setAssessment(res);
       setLoading(false);
     } catch (err) {

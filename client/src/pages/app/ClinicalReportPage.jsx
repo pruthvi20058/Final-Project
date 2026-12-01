@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import DemoBanner from '../../components/DemoBanner';
 import SafetyDisclaimer from '../../components/SafetyDisclaimer';
 import StatusBadge from '../../components/StatusBadge';
-import { reportService, patientService, predictionService, evidenceService, riskService } from '../../services/api';
+import { reportService, patientService, predictionService, sessionFallbackService } from '../../services/api';
+import { buildFallbackPatientFromReport } from '../../services/sessionReportFallback';
 
 export default function ClinicalReportPage({ reportId = 'REP-9001', onNavigate }) {
   const [report, setReport] = useState(null);
@@ -18,11 +19,17 @@ export default function ClinicalReportPage({ reportId = 'REP-9001', onNavigate }
     async function loadAll() {
       try {
         const rep = await reportService.getById(reportId);
-        const pat = await patientService.getById(rep.patientId);
-        const p = await predictionService.getPrediction(rep.id);
-        const x = await predictionService.getXAI(p.id);
-        const e = await evidenceService.getEvidence(p.id);
-        const r = await riskService.getRisk(rep.id);
+        let pat = null;
+        if (rep?.patientId) {
+          pat = await patientService.getById(rep.patientId).catch(() => null);
+        }
+        if (!pat) {
+          pat = buildFallbackPatientFromReport(rep);
+        }
+        const p = await predictionService.getPrediction(rep.id, rep.disease || 'diabetes');
+        const x = await sessionFallbackService.getXAI(rep.id, rep.disease || 'diabetes');
+        const e = await sessionFallbackService.getEvidence(rep.id, rep.disease || 'diabetes');
+        const r = await sessionFallbackService.getRiskSummary(rep.id);
 
         if (mounted) {
           setReport(rep);

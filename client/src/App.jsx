@@ -41,7 +41,7 @@ import DatasetStudioPage from './pages/admin/DatasetStudioPage';
 import KnowledgeBasePage from './pages/admin/KnowledgeBasePage';
 import SystemStatusPage from './pages/admin/SystemStatusPage';
 
-import { API_BASE, patientService } from './services/api';
+import { API_BASE, patientService, sessionFallbackService } from './services/api';
 
 const PUBLIC_PAGES = ['home', 'about', 'features', 'how-it-works', 'research', 'contact'];
 const AUTH_PAGES = ['login', 'register', 'forgot-password'];
@@ -129,6 +129,7 @@ export default function App() {
       if (mounted) {
         localStorage.removeItem('mediagent_token');
         localStorage.removeItem('mediagent_doctor');
+        sessionFallbackService.clearCache().catch(() => {});
         setDoctor(null);
         setActivePage('login');
         showNotification('Session expired. Please sign in again.', 'warning');
@@ -166,6 +167,7 @@ export default function App() {
     }
     localStorage.removeItem('mediagent_token');
     localStorage.removeItem('mediagent_doctor');
+    sessionFallbackService.clearCache().catch(() => {});
     setDoctor(null);
     setActivePage('home');
     showNotification('Signed out successfully', 'success');
