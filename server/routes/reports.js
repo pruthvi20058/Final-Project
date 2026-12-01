@@ -5,6 +5,7 @@ const path = require('path');
 const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
 const {
+  getDb,
   saveReportRecord,
   saveLabResultsRecord,
   savePredictionRecord,
@@ -27,9 +28,16 @@ const {
 } = require('../utils/fileSecurity');
 
 // Multer Storage Config for Unique Collision-Safe Filenames
-const uploadDir = path.join(__dirname, '..', 'uploads');
+function getUploadDir() {
+  const dir = process.env.UPLOAD_DIR ? path.resolve(process.env.UPLOAD_DIR) : path.join(__dirname, '..', 'uploads');
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
+}
+
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
+  destination: (req, file, cb) => cb(null, getUploadDir()),
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
     const safeName = `${uuidv4()}${ext}`;
@@ -46,8 +54,9 @@ const upload = multer({
 // Legacy unowned reports (no created_by) are NOT accessible to any user.
 // Only the doctor who created the report (created_by === userId) may access it.
 function reportBelongsToUser(report, userId) {
-  if (!report || !report.created_by || !userId) return false;
-  return report.created_by === userId;
+  const ownerId = report && (report.created_by || report.createdBy);
+  if (!report || !ownerId || !userId) return false;
+  return ownerId === userId;
 }
 
 // Helper: get report record and enforce ownership
@@ -632,11 +641,11 @@ router.get('/dataset-provenance', (req, res) => {
 
 // 8. PUT /api/reports/:id/lab-results — User verification & lab result edit
 router.put('/:id/lab-results', async (req, res) => {
-  const db = getDb();
   const now = new Date().toISOString();
   const userId = req.user && req.user.id ? req.user.id : null;
 
   try {
+    const db = getDb();
     const { labResults, disease: requestedDiseaseOverride } = req.body;
 
     if (!Array.isArray(labResults) || labResults.length === 0) {
@@ -683,8 +692,10 @@ router.put('/:id/lab-results', async (req, res) => {
 
       const testName = item.testName || item.rawName || item.normalizedName || 'Lab Test';
       const normalizedName = item.normalizedName || testName.toLowerCase().replace(/[^a-z0-9]/g, '_');
+      const rawKey = (item.rawName || testName).toLowerCase().trim();
+      const dedupKey = `${normalizedName}::${rawKey}`;
 
-      if (seenNormalizedNames.has(normalizedName)) {
+      if (seenNormalizedNames.has(dedupKey)) {
         return res.status(400).json({
           success: false,
           error: {
@@ -693,7 +704,7 @@ router.put('/:id/lab-results', async (req, res) => {
           }
         });
       }
-      seenNormalizedNames.add(normalizedName);
+      seenNormalizedNames.add(dedupKey);
 
       if (item.value === undefined || item.value === null) {
         return res.status(400).json({
@@ -726,16 +737,8 @@ router.put('/:id/lab-results', async (req, res) => {
         });
       }
 
-      const units = item.units || item.unit || '';
-      if (!units || units.trim() === '') {
-        return res.status(400).json({
-          success: false,
-          error: {
-            code: 'INVALID_UNITS',
-            message: `Parameter '${testName}' is missing units.`
-          }
-        });
-      }
+      const rawUnits = item.units !== undefined && item.units !== null ? item.units : (item.unit || '');
+      const units = typeof rawUnits === 'string' ? rawUnits.trim() : String(rawUnits).trim();
 
       const originalValue = item.originalValue !== undefined && item.originalValue !== null
         ? item.originalValue
@@ -1166,13 +1169,11 @@ router.get('/:id/file', (req, res) => {
       });
     }
 
-    const fs = require('fs');
-    const path = require('path');
     const {
       isSafePathComponent,
     } = require('../utils/fileSecurity');
 
-    const uploadDir = path.join(__dirname, '..', 'uploads');
+    const uploadDir = getUploadDir();
     const storedFilename = report.storedFilename;
 
     if (!storedFilename || !isSafePathComponent(storedFilename)) {

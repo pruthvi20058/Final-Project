@@ -89,9 +89,12 @@ app.use('/api/auth/register', authLimiter);
 
 app.use(correlationIdMiddleware);
 
-// Request timeout middleware — prevent hung requests from holding connections
+// Request timeout middleware — allow longer window for OCR uploads & ML inference
 app.use((req, res, next) => {
-  const timeoutMs = parseInt(process.env.ML_INFERENCE_TIMEOUT_MS || '30000', 10);
+  const isHeavyRoute = /^\/api\/(reports\/upload|reports\/[^/]+\/(predict|lab-results)|ml|orchestrator)/.test(req.originalUrl);
+  const timeoutMs = isHeavyRoute
+    ? parseInt(process.env.ML_UPLOAD_TIMEOUT_MS || '120000', 10)
+    : parseInt(process.env.ML_INFERENCE_TIMEOUT_MS || '30000', 10);
   const timer = setTimeout(() => {
     if (!res.headersSent) {
       req.log?.warn('Request timeout', { endpoint: req.originalUrl, timeoutMs });
@@ -580,6 +583,18 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   console.log('📡 API endpoints ready');
   console.log('🔐 Authentication middleware active');
   console.log('🤖 Agent pipeline initialized\n');
+
+  // Pre-warm shared Tesseract OCR worker in background so first upload does not block on WASM/eng init
+  if (process.env.NODE_ENV !== 'test') {
+    setTimeout(() => {
+      try {
+        const { getOrCreateTesseractWorker } = require('./services/reportParser');
+        getOrCreateTesseractWorker()
+          .then(() => console.log('🔍 Tesseract OCR worker pre-warmed and ready'))
+          .catch((e) => console.warn('[OCR Warmup] Deferred init warning:', e.message));
+      } catch {}
+    }, 1500);
+  }
 });
 
 // ---------------------------------------------------------------------------

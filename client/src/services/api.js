@@ -197,8 +197,10 @@ export const reportService = {
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const errorMsg = data && data.error && data.error.message ? data.error.message : 'Upload failed';
-      throw new Error(errorMsg);
+      const errorMsg = formatHttpError(res, data, 'Upload failed');
+      const err = new Error(errorMsg);
+      err.status = res.status;
+      throw err;
     }
 
     return {
@@ -256,7 +258,9 @@ export const reportService = {
         modelReadiness: data.modelReadiness || (data.report && data.report.modelReadiness)
       },
       modelReadiness: data.modelReadiness || (data.report && data.report.modelReadiness),
-      prediction: data.prediction
+      prediction: data.prediction,
+      verificationStatus: data.verificationStatus || (data.report && data.report.status),
+      message: data.message
     };
   }
 };

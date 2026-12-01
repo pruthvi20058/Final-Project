@@ -24,6 +24,8 @@ export default function ReportExtractionPage({ reportId = null, onNavigate }) {
   const [newTestName, setNewTestName] = useState('Glucose (Fasting)');
   const [newTestValue, setNewTestValue] = useState('');
   const [loadError, setLoadError] = useState(null);
+  const [actionError, setActionError] = useState(null);
+  const [verifyingAll, setVerifyingAll] = useState(false);
   const [verificationStatus, setVerificationStatus] = useState('PENDING'); // PENDING, VERIFIED
   const [allValuesVerified, setAllValuesVerified] = useState(false);
   const [suspiciousCount, setSuspiciousCount] = useState(0);
@@ -128,26 +130,50 @@ export default function ReportExtractionPage({ reportId = null, onNavigate }) {
     setNewValue(item.value.toString());
   };
 
+  const submitLabVerification = async (updated) => {
+    setActionError(null);
+    setLabResults(updated);
+    const allVerified = updated.every(lr => lr.validatedByUser);
+    setAllValuesVerified(allVerified);
+    setSuspiciousCount(updated.filter(l => l.quality === 'SUSPICIOUS' || l.quality === 'INVALID' || !l.validatedByUser).length);
+    const res = await reportService.updateLabResults(report.id, updated, selectedDisease || report?.disease || 'diabetes');
+    if (res && res.modelReadiness) {
+      setModelReadiness(res.modelReadiness);
+    }
+    if (res && (res.verificationStatus === 'VERIFIED' || res.report?.status === 'VERIFIED')) {
+      setVerificationStatus('VERIFIED');
+      setAllValuesVerified(true);
+    } else if (res && res.verificationStatus) {
+      setVerificationStatus(res.verificationStatus);
+    }
+    return res;
+  };
+
+  const handleVerifyAllValues = async () => {
+    if (!report || labResults.length === 0) return;
+    setVerifyingAll(true);
+    try {
+      const updated = labResults.map(lr => ({ ...lr, validatedByUser: true }));
+      await submitLabVerification(updated);
+    } catch (err) {
+      console.error('[ReportExtractionPage] Bulk verification failed:', err);
+      setActionError(err.message || 'Failed to verify extracted values.');
+    } finally {
+      setVerifyingAll(false);
+    }
+  };
+
   const saveVerifiedValue = async () => {
     if (!editingItem) return;
     const numVal = parseFloat(newValue);
     const updated = labResults.map(lr =>
       lr.id === editingItem.id ? { ...lr, value: isNaN(numVal) ? lr.value : numVal, validatedByUser: true, confidence: 100 } : lr
     );
-    setLabResults(updated);
-    const allVerified = updated.every(lr => lr.validatedByUser);
-    setAllValuesVerified(allVerified);
     try {
-      const res = await reportService.updateLabResults(report.id, updated, selectedDisease);
-      if (res && res.modelReadiness) {
-        setModelReadiness(res.modelReadiness);
-      }
-      if (res && res.verificationStatus === 'VERIFIED') {
-        setVerificationStatus('VERIFIED');
-        setAllValuesVerified(true);
-      }
+      await submitLabVerification(updated);
     } catch (saveErr) {
       console.error('[ReportExtractionPage] Failed to save verified value:', saveErr);
+      setActionError(saveErr.message || 'Failed to save verified value.');
     }
     setEditingItem(null);
   };
@@ -192,19 +218,11 @@ export default function ReportExtractionPage({ reportId = null, onNavigate }) {
     };
 
     const updated = [...labResults, newItem];
-    setLabResults(updated);
-    setAllValuesVerified(updated.every(lr => lr.validatedByUser));
     try {
-      const res = await reportService.updateLabResults(report.id, updated, selectedDisease);
-      if (res && res.modelReadiness) {
-        setModelReadiness(res.modelReadiness);
-      }
-      if (res && res.verificationStatus === 'VERIFIED') {
-        setVerificationStatus('VERIFIED');
-        setAllValuesVerified(true);
-      }
+      await submitLabVerification(updated);
     } catch (addErr) {
       console.error('[ReportExtractionPage] Failed to add parameter:', addErr);
+      setActionError(addErr.message || 'Failed to add clinical parameter.');
     }
     setShowAddModal(false);
     setNewTestValue('');
@@ -248,22 +266,45 @@ export default function ReportExtractionPage({ reportId = null, onNavigate }) {
         </div>
       </div>
 
+      {actionError && (
+        <div style={{
+          background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.4)',
+          borderRadius: 'var(--radius-md)', padding: '12px 18px', marginBottom: 16,
+          color: '#fca5a5', fontSize: '0.86rem', fontWeight: 600
+        }}>
+          ⚠️ {actionError}
+        </div>
+      )}
+
       {/* VERIFICATION STATUS BANNER */}
       {verificationStatus === 'PENDING' && (
         <div style={{
           background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)',
           borderRadius: 'var(--radius-md)', padding: '14px 20px', marginBottom: 20,
-          display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap'
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap'
         }}>
-          <span style={{ fontSize: '1.2rem' }}>⚠️</span>
-          <div>
-            <strong style={{ color: '#f59e0b' }}>User Verification Required</strong>
-            <p style={{ margin: '2px 0 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-              {suspiciousCount > 0
-                ? `${suspiciousCount} value(s) require review before prediction. All extracted values must be confirmed.`
-                : 'Please review and confirm all extracted laboratory values before proceeding.'}
-            </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <span style={{ fontSize: '1.2rem' }}>⚠️</span>
+            <div>
+              <strong style={{ color: '#f59e0b' }}>User Verification Required</strong>
+              <p style={{ margin: '2px 0 0 0', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                {suspiciousCount > 0
+                  ? `${suspiciousCount} value(s) require review before prediction. All extracted values must be confirmed.`
+                  : 'Please review and confirm all extracted laboratory values before proceeding.'}
+              </p>
+            </div>
           </div>
+          {labResults.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ padding: '8px 18px', fontSize: '0.84rem', fontWeight: 700 }}
+              onClick={handleVerifyAllValues}
+              disabled={verifyingAll}
+            >
+              {verifyingAll ? '⏳ Verifying...' : '✓ Confirm & Verify All Values'}
+            </button>
+          )}
         </div>
       )}
       {verificationStatus === 'VERIFIED' && (

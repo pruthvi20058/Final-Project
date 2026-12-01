@@ -16,6 +16,9 @@ const IMAGE_PREP = require('./imagePreprocessing');
 // Expanded Canonical Lab Term Normalization Map
 const NORMALIZATION_MAP = {
   // Glycemic
+  'estimated average glucose': 'eag',
+  'average glucose': 'eag',
+  'eag': 'eag',
   'glucose': 'glucose',
   'fasting blood sugar': 'glucose',
   'fasting glucose': 'glucose',
@@ -374,7 +377,8 @@ async function extractTextFromFile(filePath, mimeType) {
       const { execFileSync } = require('child_process');
       const tempOutDir = path.join(path.dirname(filePath), `pdf_rendered_${Date.now()}`);
       const pyScript = path.join(__dirname, 'pdfRenderer.py');
-      const pyOut = execFileSync('python', [pyScript, filePath, tempOutDir], { encoding: 'utf8' });
+      const pyBin = process.env.PYTHON_EXECUTABLE || process.env.PYTHON_PATH || (process.platform === 'win32' ? 'python' : 'python3');
+      const pyOut = execFileSync(pyBin, [pyScript, filePath, tempOutDir], { encoding: 'utf8', timeout: 30000 });
       const renderResult = JSON.parse(pyOut);
 
       if (renderResult.pages && renderResult.pages.length > 0) {
@@ -383,7 +387,7 @@ async function extractTextFromFile(filePath, mimeType) {
         let totalConfidence = 0;
         let confCount = 0;
 
-        const worker = await Tesseract.createWorker('eng');
+        const worker = await getOrCreateTesseractWorker();
         await worker.setParameters({ tessedit_pageseg_mode: '3' });
 
         for (const pageInfo of renderResult.pages) {
@@ -408,7 +412,6 @@ async function extractTextFromFile(filePath, mimeType) {
             try { fs.unlinkSync(pageInfo.imagePath); } catch (e) {}
           }
         }
-        await worker.terminate();
         try { fs.rmdirSync(tempOutDir); } catch (e) {}
 
         const avgConf = confCount > 0 ? Math.round(totalConfidence / confCount) : null;
@@ -959,6 +962,7 @@ module.exports = {
   parseTSVWords,
   groupWordsIntoLines,
   extractDemographicsFromText,
+  getOrCreateTesseractWorker,
   // E3 additions
   ONTOLOGY,
   UNIT_NORM,
