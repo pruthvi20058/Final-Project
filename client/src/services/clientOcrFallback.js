@@ -25,7 +25,7 @@ export function isImageReportFile(file) {
  */
 export async function optimizeImageForUpload(
   file,
-  { maxDim = 1500, sizeThresholdBytes = 350 * 1024 } = {}
+  { maxDim = 2200, sizeThresholdBytes = 900 * 1024 } = {}
 ) {
   if (!isImageReportFile(file)) return file;
   if (
@@ -107,7 +107,7 @@ export async function optimizeImageForUpload(
             }
           },
           'image/jpeg',
-          0.88
+          0.93
         );
       };
       img.onerror = () => {

@@ -746,15 +746,22 @@ export async function runStatelessPrediction(report, disease = 'diabetes', reque
 
   const readiness = computeLocalModelReadiness(activeReport, dKey);
   if (readiness.status !== 'READY') {
-    const err = new Error(
-      readiness.status === 'INVALID_DATA'
-        ? 'Clinical measurements are outside physiological bounds.'
-        : `Insufficient clinical features for ${dKey.toUpperCase()} screening.`
-    );
-    err.status = 422;
-    err.code = readiness.status === 'INVALID_DATA' ? 'INVALID_DATA' : 'MODEL_NOT_READY';
-    err.readiness = readiness;
-    throw err;
+    return {
+      prediction: {
+        id: null,
+        reportId: activeReport.id,
+        status: readiness.status === 'INVALID_DATA' ? 'INVALID_DATA' : 'INSUFFICIENT_DATA',
+        disease: dKey,
+        modelReadiness: readiness,
+        readiness,
+        message:
+          readiness.status === 'INVALID_DATA'
+            ? 'Clinical measurements are outside physiological bounds.'
+            : `Insufficient clinical features for ${dKey.toUpperCase()} screening.`
+      },
+      xai: null,
+      readiness
+    };
   }
 
   let rawMl = null;
@@ -1004,6 +1011,14 @@ export async function resolveXaiWithFallback(reportId, disease, serverFetcher, r
     return entry.xaiByDisease[dKey];
   }
   const out = await runStatelessPrediction(entry.report, dKey, requestFn);
+  if (!out || !out.xai) {
+    const err = new Error(
+      out?.prediction?.message ||
+        `SHAP Explainability requires all ${dKey.toUpperCase()} model features to be verified and within valid clinical ranges.`
+    );
+    err.status = 422;
+    throw err;
+  }
   return out.xai;
 }
 

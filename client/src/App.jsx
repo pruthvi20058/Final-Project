@@ -64,7 +64,29 @@ export default function App() {
   const [notification, setNotification] = useState(null);
   const [patients, setPatients] = useState([]);
   const [selectedPatientId, setSelectedPatientId] = useState(null);
-  const [selectedReportId, setSelectedReportId] = useState(null);
+  const [selectedReportId, setSelectedReportIdState] = useState(() => {
+    try {
+      const urlId = new URLSearchParams(window.location.search).get('reportId');
+      if (urlId) return urlId;
+      return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('mediagent_selected_report_id') : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const setSelectedReportId = (id) => {
+    setSelectedReportIdState(id);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        if (id) sessionStorage.setItem('mediagent_selected_report_id', id);
+        else sessionStorage.removeItem('mediagent_selected_report_id');
+      }
+      const url = new URL(window.location);
+      if (id) url.searchParams.set('reportId', id);
+      else url.searchParams.delete('reportId');
+      window.history.replaceState({}, '', url);
+    } catch {}
+  };
 
   const setActivePage = (page) => {
     setActivePageState(page);
@@ -168,6 +190,7 @@ export default function App() {
     localStorage.removeItem('mediagent_token');
     localStorage.removeItem('mediagent_doctor');
     sessionFallbackService.clearCache().catch(() => {});
+    setSelectedReportId(null);
     setDoctor(null);
     setActivePage('home');
     showNotification('Signed out successfully', 'success');

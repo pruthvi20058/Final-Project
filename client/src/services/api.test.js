@@ -377,4 +377,12 @@ describe('API service — session-scoped fallback on legacy 403', () => {
     expect(byNorm.pedigree).toBe(0.627);
     expect(byNorm.pregnancies).toBe(3);
   });
+
+  it('preserves compact high-contrast PNG lab reports untouched without lossy JPEG downscaling', async () => {
+    const { optimizeImageForUpload } = await import('./clientOcrFallback.js');
+    const crispPng = new File([new Uint8Array(70 * 1024)], 'canonical_lab.png', { type: 'image/png' });
+    const out = await optimizeImageForUpload(crispPng);
+    expect(out).toBe(crispPng);
+    expect(out.type).toBe('image/png');
+  });
 });
