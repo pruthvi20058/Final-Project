@@ -868,16 +868,54 @@ export const healthCompanionService = {
     const data = await request(url);
     return data.medicines || [];
   },
-  async identifyMedicineFromImage(file) {
-    const formData = new FormData();
-    formData.append('image', file);
-    const res = await fetch(`${API_BASE}/health-companion/medicines/identify-image`, {
+  async sendChat(payload) {
+    const data = await request('/health-companion/chat', {
       method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    if (data && data.success === false) {
+      throw new Error(typeof data.error === 'string' ? data.error : data.error?.message || data.message || 'Error retrieving health response.');
+    }
+    return data;
+  },
+  async transcribeVoice(audioBlob, language = 'en', filename = 'recording.webm') {
+    const formData = new FormData();
+    formData.append('audio', audioBlob, filename);
+    formData.append('language', language);
+    const token = getAuthToken();
+    const res = await fetch(`${API_BASE}/health-companion/voice/transcribe`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: formData
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
-      throw new Error(data.error || data.message || 'Failed to analyze medicine packaging image.');
+      throw new Error(formatHttpError(res, data, 'Speech transcription failed.'));
+    }
+    return data;
+  },
+  async synthesizeVoice(text, language = 'en') {
+    return request('/health-companion/voice/synthesize', {
+      method: 'POST',
+      body: JSON.stringify({ text, language })
+    });
+  },
+  async identifyMedicineFromImage(file) {
+    const formData = new FormData();
+    formData.append('image', file);
+    const token = getAuthToken();
+    const res = await fetch(`${API_BASE}/health-companion/medicines/identify-image`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: formData
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(formatHttpError(res, data, 'Failed to analyze medicine packaging image.'));
     }
     return data;
   }

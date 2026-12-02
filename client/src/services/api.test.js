@@ -455,4 +455,32 @@ describe('API service — session-scoped fallback on legacy 403', () => {
 
     clearSessionReportCache();
   });
+
+  it('sends Authorization header on healthCompanionService.sendChat and formats object errors cleanly', async () => {
+    localStorageMock.getItem.mockImplementation((key) => {
+      if (key === 'mediagent_token') return 'tok-companion-1';
+      return null;
+    });
+
+    const api = await import('./api.js');
+    mockFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true, reply: 'Chikungunya is a viral fever...' }), { status: 200 })
+    );
+
+    const okRes = await api.healthCompanionService.sendChat({ message: 'What is Chikungunya?' });
+    expect(okRes.reply).toContain('Chikungunya');
+    expect(mockFetch).toHaveBeenCalledWith(
+      expect.stringContaining('/api/health-companion/chat'),
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: 'Bearer tok-companion-1'
+        })
+      })
+    );
+
+    mockFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { code: 'AUTH_REQUIRED', message: 'Authentication required' } }), { status: 401 })
+    );
+    await expect(api.healthCompanionService.sendChat({ message: 'Hi' })).rejects.toThrow('Authentication required');
+  });
 });
