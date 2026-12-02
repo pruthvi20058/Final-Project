@@ -11,12 +11,10 @@ export default function Sidebar({ active, onNavigate, collapsed, onToggle, docto
     { id: 'patients', icon: '🏥', label: 'Patients', roles: ['doctor', 'administrator'] },
     { id: 'reports', icon: '📋', label: 'Reports List', roles: ['patient', 'doctor', 'administrator'] },
     { id: 'upload', icon: '📤', label: 'Upload Report', badge: 'NEW', roles: ['patient', 'doctor', 'administrator'] },
-    { id: 'analysis', icon: '⚡', label: 'Analysis Progress', roles: ['patient', 'doctor', 'administrator'] },
     { id: 'predictions', icon: '🧬', label: 'Disease Predictions', roles: ['doctor', 'administrator'] },
     { id: 'xai', icon: '🔍', label: 'Explainability (XAI)', roles: ['doctor', 'administrator'] },
     { id: 'evidence', icon: '📚', label: 'Medical Evidence', roles: ['doctor', 'administrator'] },
     { id: 'risk-uncertainty', icon: '🛡️', label: 'Risk & Uncertainty', roles: ['doctor', 'administrator'] },
-    { id: 'trends', icon: '📈', label: 'Trends & Comparison', roles: ['patient', 'doctor', 'administrator'] },
     { id: 'clinical-report', icon: '📄', label: 'Clinical Report', roles: ['patient', 'doctor', 'administrator'] },
     { id: 'review', icon: '🩺', label: 'Doctor Review', badge: 'HIPAA', roles: ['doctor', 'administrator'] },
     { id: 'history', icon: '📜', label: 'Patient Timeline', roles: ['patient', 'doctor', 'administrator'] }

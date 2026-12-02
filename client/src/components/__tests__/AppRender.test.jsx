@@ -8,7 +8,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import Navbar from '../Navbar';
+import Sidebar from '../Sidebar';
 import App from '../../App';
+import ClinicalReportPage from '../../pages/app/ClinicalReportPage';
+import { saveSessionReport, clearSessionReportCache } from '../../services/sessionReportFallback';
 
 describe('Navbar and App root rendering', () => {
   beforeEach(() => {
@@ -70,5 +73,87 @@ describe('Navbar and App root rendering', () => {
     await waitFor(() => {
       expect(screen.getByText('Sign in to access clinical dashboard')).toBeDefined();
     });
+  });
+
+  it('excludes Analysis Progress and Trends & Comparison from Sidebar navigation', () => {
+    render(
+      <Sidebar
+        active="dashboard"
+        onNavigate={vi.fn()}
+        collapsed={false}
+        onToggle={vi.fn()}
+        doctor={{ name: 'Jane Doe', role: 'doctor' }}
+        onLogout={vi.fn()}
+        onGoPublic={vi.fn()}
+      />
+    );
+    expect(screen.queryByText('Analysis Progress')).toBeNull();
+    expect(screen.queryByText('Trends & Comparison')).toBeNull();
+    expect(screen.getByText('Clinical Report')).toBeDefined();
+  });
+
+  it('renders ClinicalReportPage cleanly using session report and risk recommendations', async () => {
+    localStorage.setItem('mediagent_token', 'tok-clinical-render');
+    localStorage.setItem('mediagent_doctor', JSON.stringify({ id: 'DOC-CLIN-1', name: 'Dr. Render' }));
+    clearSessionReportCache();
+
+    saveSessionReport(
+      {
+        id: 'REP-LOCAL-CR1',
+        filename: 'clinical_panel.png',
+        uploadDate: '2026-12-02',
+        ocrConfidence: 88,
+        status: 'VERIFIED',
+        disease: 'diabetes',
+        labResults: [
+          { id: 'L1', testName: 'Plasma Glucose', normalizedName: 'glucose', value: 148, units: 'mg/dL', status: 'HIGH' }
+        ]
+      },
+      {
+        predictionsByDisease: {
+          diabetes: {
+            id: 'PRED-REP-LOCAL-CR1',
+            status: 'SUCCESS',
+            predictedOutcome: 'Positive',
+            topPrediction: {
+              disease: 'DIABETES — Positive',
+              probability: 64.2,
+              icd10: 'E11.9'
+            },
+            differentials: []
+          }
+        },
+        xaiByDisease: {
+          diabetes: {
+            topContributingFactors: ['Plasma Glucose: 148 mg/dL (+0.65 log-odds)']
+          }
+        },
+        evidenceByDisease: {
+          diabetes: {
+            consistencyStatus: 'high',
+            consistencyScore: 82,
+            sources: [{ id: 'ADA-1', title: 'ADA Standards of Care', relevanceScore: 82 }]
+          }
+        },
+        riskAssessment: {
+          assessmentStatus: 'COMPLETED',
+          riskCategory: 'HIGH_RISK',
+          riskMeaning: 'Elevated glycemic marker requires physician follow-up.',
+          rulesApplied: [{ alertMessage: 'Confirm elevated fasting plasma glucose clinically.' }],
+          limitations: ['Screening prototype only.']
+        }
+      }
+    );
+
+    render(<ClinicalReportPage reportId="REP-LOCAL-CR1" onNavigate={vi.fn()} />);
+    await waitFor(() => {
+      expect(screen.getAllByText(/Clinical Decision-Support Report/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText(/DIABETES — Positive/i)).toBeDefined();
+      expect(screen.getByText(/Confirm elevated fasting plasma glucose clinically\./i)).toBeDefined();
+    });
+
+    clearSessionReportCache();
+    localStorage.removeItem('mediagent_token');
+    localStorage.removeItem('mediagent_doctor');
   });
 });

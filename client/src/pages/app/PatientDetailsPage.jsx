@@ -100,8 +100,8 @@ export default function PatientDetailsPage({ patientId = 'PAT-8001', onNavigate 
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <h4 style={{ color: '#fff' }}>Laboratory Reports Timeline</h4>
-              <button className="btn btn-secondary" style={{ padding: '2px 8px', fontSize: '0.75rem' }} onClick={() => onNavigate('trends')}>
-                View Longitudinal Trends →
+              <button className="btn btn-secondary" style={{ padding: '2px 8px', fontSize: '0.75rem' }} onClick={() => onNavigate('clinical-report')}>
+                View Clinical Report →
               </button>
             </div>
 

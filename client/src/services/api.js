@@ -918,7 +918,7 @@ export const sessionFallbackService = {
     const { resolveRiskSummaryWithFallback } = await import('./sessionReportFallback.js');
     return resolveRiskSummaryWithFallback(
       reportId,
-      (id) => riskService.getRisk(id),
+      (id) => riskService.getRiskAssessment(id),
       request
     );
   },

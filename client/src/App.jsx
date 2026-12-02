@@ -17,12 +17,10 @@ import PatientDetailsPage from './pages/app/PatientDetailsPage';
 import ReportsListPage from './pages/app/ReportsListPage';
 import ReportUploadPage from './pages/app/ReportUploadPage';
 import ReportExtractionPage from './pages/app/ReportExtractionPage';
-import AnalysisProgressPage from './pages/app/AnalysisProgressPage';
 import PredictionPage from './pages/app/PredictionPage';
 import ExplainabilityPage from './pages/app/ExplainabilityPage';
 import EvidencePage from './pages/app/EvidencePage';
 import RiskUncertaintyPage from './pages/app/RiskUncertaintyPage';
-import TrendsPage from './pages/app/TrendsPage';
 import ClinicalReportPage from './pages/app/ClinicalReportPage';
 import DoctorReviewPage from './pages/app/DoctorReviewPage';
 import HistoryPage from './pages/app/HistoryPage';
@@ -203,7 +201,7 @@ export default function App() {
 
   const handleStartAnalysis = (reportData) => {
     if (reportData && reportData.id) setSelectedReportId(reportData.id);
-    setActivePage('analysis');
+    setActivePage('extraction');
   };
 
   if (!authChecked) {
@@ -256,12 +254,10 @@ export default function App() {
       case 'reports': return <ReportsListPage onNavigate={setActivePage} onSelectReport={setSelectedReportId} />;
       case 'upload': return <ReportUploadPage onNavigate={setActivePage} onStartAnalysis={handleStartAnalysis} />;
       case 'extraction': return <ReportExtractionPage reportId={selectedReportId} onNavigate={setActivePage} />;
-      case 'analysis': return <AnalysisProgressPage reportId={selectedReportId} onComplete={() => setActivePage('extraction')} />;
       case 'predictions': return <PredictionPage reportId={selectedReportId} onNavigate={setActivePage} />;
       case 'xai': return <ExplainabilityPage reportId={selectedReportId} predictionId={`PRED-${selectedReportId}`} onNavigate={setActivePage} />;
       case 'evidence': return <EvidencePage reportId={selectedReportId} predictionId={`PRED-${selectedReportId}`} onNavigate={setActivePage} />;
       case 'risk-uncertainty': return <RiskUncertaintyPage reportId={selectedReportId} onNavigate={setActivePage} />;
-      case 'trends': return <TrendsPage patientId={selectedPatientId} onNavigate={setActivePage} />;
       case 'clinical-report': return <ClinicalReportPage reportId={selectedReportId} onNavigate={setActivePage} />;
       case 'review': return <DoctorReviewPage reportId={selectedReportId} doctor={doctor} notify={showNotification} onNavigate={setActivePage} />;
       case 'history': return <HistoryPage onNavigate={setActivePage} />;

@@ -989,10 +989,33 @@ export function toClinicalRiskSummary(assessment) {
     LOW_RISK: 'LOW',
     UNAVAILABLE: 'UNAVAILABLE'
   };
+
+  const recommendations = [];
+  if (assessment?.emergencyAlert?.triggered) {
+    for (const reason of assessment.emergencyAlert.reasons || []) {
+      if (reason?.message) recommendations.push(`URGENT: ${reason.message}`);
+    }
+  }
+  if (assessment?.riskMeaning) {
+    recommendations.push(assessment.riskMeaning);
+  }
+  for (const rule of assessment?.rulesApplied || []) {
+    if (rule?.alertMessage) recommendations.push(rule.alertMessage);
+  }
+  for (const lim of assessment?.limitations || []) {
+    if (lim) recommendations.push(lim);
+  }
+  if (recommendations.length === 0) {
+    recommendations.push(
+      'All automated AI screening outputs and laboratory parameters require attending physician review and clinical correlation.'
+    );
+  }
+
   return {
     risk: {
       overallRisk: overallMap[cat] || 'MODERATE',
-      riskScore: scoreMap[cat] ?? 50
+      riskScore: scoreMap[cat] ?? 50,
+      recommendations: [...new Set(recommendations)].slice(0, 6)
     },
     uncertainty: {
       decisionSupportStatus:
@@ -1087,19 +1110,11 @@ export async function resolveRiskAssessmentWithFallback(reportId, serverFetcher,
   return await runStatelessRisk(reportId, requestFn);
 }
 
-export async function resolveRiskSummaryWithFallback(reportId, serverSummaryFetcher, requestFn) {
-  const entry = getSessionReportEntry(reportId);
-  if (!String(reportId || '').startsWith('REP-LOCAL-') && typeof serverSummaryFetcher === 'function') {
-    try {
-      const res = await serverSummaryFetcher(reportId);
-      if (res && res.risk) return res;
-    } catch (err) {
-      if (!entry?.report || !isSessionFallbackError(err)) {
-        throw err;
-      }
-    }
+export async function resolveRiskSummaryWithFallback(reportId, serverAssessmentFetcher, requestFn) {
+  const assessment = await resolveRiskAssessmentWithFallback(reportId, serverAssessmentFetcher, requestFn);
+  if (assessment && assessment.risk && Array.isArray(assessment.risk.recommendations)) {
+    return assessment;
   }
-  const assessment = await runStatelessRisk(reportId, requestFn);
   return toClinicalRiskSummary(assessment);
 }
 
