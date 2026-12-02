@@ -177,7 +177,7 @@ export default function PredictionPage({ reportId = 'REP-9001', onNavigate }) {
             {errorMsg || 'Unable to connect to the backend server. Please verify your connection.'}
           </p>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
-            <button className="btn btn-primary" onClick={loadData}>
+            <button className="btn btn-primary" onClick={() => loadData(selectedDisease)}>
               Retry Request ↻
             </button>
             <button className="btn btn-secondary" onClick={() => onNavigate('dashboard')}>

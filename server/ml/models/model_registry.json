@@ -14,20 +14,10 @@
     "metadata_path": "models/diabetes/model_metadata.json",
     "feature_count": 8,
     "features": [
-      "preg",
-      "plas",
-      "pres",
-      "skin",
-      "insu",
-      "mass",
-      "pedi",
-      "age"
+      "preg", "plas", "pres", "skin", "insu", "mass", "pedi", "age"
     ],
     "target_column": "outcome",
-    "classes": [
-      "0",
-      "1"
-    ],
+    "classes": ["0", "1"],
     "class_labels": {
       "0": "Non-Diabetic",
       "1": "Diabetic"
@@ -81,10 +71,7 @@
       "Rash"
     ],
     "target_column": "Outcome",
-    "classes": [
-      "0",
-      "1"
-    ],
+    "classes": ["0", "1"],
     "class_labels": {
       "0": "Dengue Negative / Other Febrile Illness",
       "1": "Dengue Confirmed"
@@ -155,29 +142,13 @@
     "metadata_path": "models/malaria/model_metadata.json",
     "feature_count": 17,
     "features": [
-      "age",
-      "sex",
-      "fever",
-      "cold",
-      "rigor",
-      "fatigue",
-      "headace",
-      "bitter_tongue",
-      "vomitting",
-      "diarrhea",
-      "Convulsion",
-      "Anemia",
-      "jundice",
-      "cocacola_urine",
-      "hypoglycemia",
-      "prostraction",
-      "hyperpyrexia"
+      "age", "sex", "fever", "cold", "rigor", "fatigue",
+      "headace", "bitter_tongue", "vomitting", "diarrhea",
+      "Convulsion", "Anemia", "jundice", "cocacola_urine",
+      "hypoglycemia", "prostraction", "hyperpyrexia"
     ],
     "target_column": "severe_maleria",
-    "classes": [
-      "0",
-      "1"
-    ],
+    "classes": ["0", "1"],
     "class_labels": {
       "0": "Mild / Uncomplicated Malaria",
       "1": "Severe / Complicated Malaria"
@@ -222,24 +193,12 @@
     "metadata_path": "models/chikungunya/model_metadata.json",
     "feature_count": 12,
     "features": [
-      "fever",
-      "myalgia",
-      "headache",
-      "rash",
-      "vomiting",
-      "nausea",
-      "back_pain",
-      "conjunctivitis",
-      "arthritis",
-      "arthralgia",
-      "petechiae",
-      "leukopenia"
+      "fever", "myalgia", "headache", "rash", "vomiting",
+      "nausea", "back_pain", "conjunctivitis", "arthritis",
+      "arthralgia", "petechiae", "leukopenia"
     ],
     "target_column": "target",
-    "classes": [
-      "0",
-      "1"
-    ],
+    "classes": ["0", "1"],
     "class_labels": {
       "0": "Discarded / Febrile Negative Control",
       "1": "Chikungunya Confirmed"

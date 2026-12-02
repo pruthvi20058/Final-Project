@@ -1,4 +1,5 @@
 const path = require('path');
+const fs = require('fs');
 const Database = require('better-sqlite3');
 const { v4: uuidv4 } = require('uuid');
 const bcrypt = require('bcryptjs');
@@ -57,7 +58,7 @@ function migratePlaintextPasswords() {
     for (const doctor of doctors) {
       try {
         const hash = hashPasswordSync(doctor.password);
-        db.prepare('UPDATE doctors SET password_hash = ?, password = NULL WHERE id = ?').run(hash, doctor.id);
+        db.prepare("UPDATE doctors SET password_hash = ?, password = '' WHERE id = ?").run(hash, doctor.id);
       } catch (err) {
         console.warn(`[DB] Failed to migrate password for doctor ${doctor.id}:`, err.message);
       }
@@ -69,8 +70,19 @@ function migratePlaintextPasswords() {
 
 function getDb() {
   if (!db) {
-    const dbPath = path.join(__dirname, '..', 'mediagent.db');
-    db = new Database(dbPath);
+    const defaultDbPath = path.join(__dirname, '..', 'mediagent.db');
+    let targetPath = process.env.DATABASE_PATH || defaultDbPath;
+    try {
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      db = new Database(targetPath);
+    } catch (err) {
+      console.warn(`[Database] Failed to open DATABASE_PATH at ${targetPath} (${err.message}). Falling back to ${defaultDbPath}`);
+      targetPath = defaultDbPath;
+      db = new Database(targetPath);
+    }
     db.pragma('journal_mode = WAL');
     initTables();
     seedData();
@@ -627,15 +639,16 @@ function seedData() {
 function saveReportRecord(reportObj) {
   const database = getDb();
   const stmt = database.prepare(`
-    INSERT INTO reports (id, patient_id, patient_name, original_filename, stored_filename, file_type, file_size, raw_ocr_text, ocr_confidence, chief_complaint, symptoms, history, status, verification_timestamp, verified_by, demographics, created_at)
-    VALUES (@id, @patient_id, @patient_name, @original_filename, @stored_filename, @file_type, @file_size, @raw_ocr_text, @ocr_confidence, @chief_complaint, @symptoms, @history, @status, @verification_timestamp, @verified_by, @demographics, datetime('now'))
+    INSERT INTO reports (id, patient_id, patient_name, original_filename, stored_filename, file_type, file_size, raw_ocr_text, ocr_confidence, chief_complaint, symptoms, history, status, verification_timestamp, verified_by, demographics, created_by, created_at)
+    VALUES (@id, @patient_id, @patient_name, @original_filename, @stored_filename, @file_type, @file_size, @raw_ocr_text, @ocr_confidence, @chief_complaint, @symptoms, @history, @status, @verification_timestamp, @verified_by, @demographics, @created_by, datetime('now'))
     ON CONFLICT(id) DO UPDATE SET
       raw_ocr_text = excluded.raw_ocr_text,
       ocr_confidence = excluded.ocr_confidence,
       demographics = excluded.demographics,
       status = excluded.status,
       verification_timestamp = excluded.verification_timestamp,
-      verified_by = excluded.verified_by
+      verified_by = excluded.verified_by,
+      created_by = COALESCE(reports.created_by, excluded.created_by)
   `);
 
   const demoStr = reportObj.demographics
@@ -658,7 +671,8 @@ function saveReportRecord(reportObj) {
     status: reportObj.status || 'UPLOADED',
     verification_timestamp: reportObj.verification_timestamp || null,
     verified_by: reportObj.verified_by || null,
-    demographics: demoStr
+    demographics: demoStr,
+    created_by: reportObj.created_by || reportObj.createdBy || null
   });
 }
 
@@ -904,6 +918,7 @@ function getReportRecord(reportId) {
     disease: detectedDisease,
     uploadDate: rep.created_at,
     createdBy: rep.created_by,
+    created_by: rep.created_by,
     labResults
   };
 }
@@ -1042,6 +1057,7 @@ function getAllReportRecords() {
       status: rep.status,
       ocrConfidence: rep.ocr_confidence,
       createdBy: rep.created_by,
+      created_by: rep.created_by,
       labResults
     };
   });
@@ -1487,8 +1503,15 @@ async function createDoctor(data) {
   const passwordHash = await hashPassword(data.password);
 
   database.prepare(`
-    INSERT INTO doctors (id, name, email, password_hash, specialty, license_number, role, created_at)
-    VALUES (@id, @name, @email, @password_hash, @specialty, @license_number, @role, datetime('now'))
+    INSERT INTO doctors (id, name, email, password, password_hash, specialty, license_number, role, created_at)
+    VALUES (@id, @name, @email, '', @password_hash, @specialty, @license_number, @role, datetime('now'))
+    ON CONFLICT(email) DO UPDATE SET
+      name = excluded.name,
+      password = excluded.password,
+      password_hash = excluded.password_hash,
+      specialty = excluded.specialty,
+      license_number = excluded.license_number,
+      role = excluded.role
   `).run({
     id: data.id,
     name: data.name,

@@ -17,12 +17,10 @@ import PatientDetailsPage from './pages/app/PatientDetailsPage';
 import ReportsListPage from './pages/app/ReportsListPage';
 import ReportUploadPage from './pages/app/ReportUploadPage';
 import ReportExtractionPage from './pages/app/ReportExtractionPage';
-import AnalysisProgressPage from './pages/app/AnalysisProgressPage';
 import PredictionPage from './pages/app/PredictionPage';
 import ExplainabilityPage from './pages/app/ExplainabilityPage';
 import EvidencePage from './pages/app/EvidencePage';
 import RiskUncertaintyPage from './pages/app/RiskUncertaintyPage';
-import TrendsPage from './pages/app/TrendsPage';
 import ClinicalReportPage from './pages/app/ClinicalReportPage';
 import DoctorReviewPage from './pages/app/DoctorReviewPage';
 import HistoryPage from './pages/app/HistoryPage';
@@ -41,7 +39,7 @@ import DatasetStudioPage from './pages/admin/DatasetStudioPage';
 import KnowledgeBasePage from './pages/admin/KnowledgeBasePage';
 import SystemStatusPage from './pages/admin/SystemStatusPage';
 
-import { patientService } from './services/api';
+import { API_BASE, patientService, sessionFallbackService } from './services/api';
 
 const PUBLIC_PAGES = ['home', 'about', 'features', 'how-it-works', 'research', 'contact'];
 const AUTH_PAGES = ['login', 'register', 'forgot-password'];
@@ -64,7 +62,29 @@ export default function App() {
   const [notification, setNotification] = useState(null);
   const [patients, setPatients] = useState([]);
   const [selectedPatientId, setSelectedPatientId] = useState(null);
-  const [selectedReportId, setSelectedReportId] = useState(null);
+  const [selectedReportId, setSelectedReportIdState] = useState(() => {
+    try {
+      const urlId = new URLSearchParams(window.location.search).get('reportId');
+      if (urlId) return urlId;
+      return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('mediagent_selected_report_id') : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const setSelectedReportId = (id) => {
+    setSelectedReportIdState(id);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        if (id) sessionStorage.setItem('mediagent_selected_report_id', id);
+        else sessionStorage.removeItem('mediagent_selected_report_id');
+      }
+      const url = new URL(window.location);
+      if (id) url.searchParams.set('reportId', id);
+      else url.searchParams.delete('reportId');
+      window.history.replaceState({}, '', url);
+    } catch {}
+  };
 
   const setActivePage = (page) => {
     setActivePageState(page);
@@ -83,7 +103,7 @@ export default function App() {
       try {
         const token = typeof localStorage !== 'undefined' ? localStorage.getItem('mediagent_token') : null;
         if (token) {
-          const res = await fetch('/api/auth/me', {
+          const res = await fetch(`${API_BASE}/auth/me`, {
             headers: { Authorization: `Bearer ${token}` },
           });
           if (res.ok) {
@@ -106,6 +126,9 @@ export default function App() {
             localStorage.removeItem('mediagent_token');
             localStorage.removeItem('mediagent_doctor');
           }
+        } else {
+          // Non-blocking warm-up ping so free-tier Render backend wakes up while user views landing page
+          fetch(`${API_BASE}/health`).catch(() => {});
         }
       } catch {
         // Backend unreachable — still allow app to load, but no auth
@@ -126,6 +149,7 @@ export default function App() {
       if (mounted) {
         localStorage.removeItem('mediagent_token');
         localStorage.removeItem('mediagent_doctor');
+        sessionFallbackService.clearCache().catch(() => {});
         setDoctor(null);
         setActivePage('login');
         showNotification('Session expired. Please sign in again.', 'warning');
@@ -153,7 +177,7 @@ export default function App() {
     try {
       const token = typeof localStorage !== 'undefined' ? localStorage.getItem('mediagent_token') : null;
       if (token) {
-        await fetch('/api/auth/logout', {
+        await fetch(`${API_BASE}/auth/logout`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` },
         });
@@ -163,6 +187,8 @@ export default function App() {
     }
     localStorage.removeItem('mediagent_token');
     localStorage.removeItem('mediagent_doctor');
+    sessionFallbackService.clearCache().catch(() => {});
+    setSelectedReportId(null);
     setDoctor(null);
     setActivePage('home');
     showNotification('Signed out successfully', 'success');
@@ -175,7 +201,7 @@ export default function App() {
 
   const handleStartAnalysis = (reportData) => {
     if (reportData && reportData.id) setSelectedReportId(reportData.id);
-    setActivePage('analysis');
+    setActivePage('extraction');
   };
 
   if (!authChecked) {
@@ -186,21 +212,16 @@ export default function App() {
     );
   }
 
-  // Require authentication for application routes
-  const requiresAuth = !PUBLIC_PAGES.includes(activePage) && !AUTH_PAGES.includes(activePage);
-  if (requiresAuth && !doctor) {
-    setActivePage('login');
-  }
-
   // PUBLIC ROUTES
   if (PUBLIC_PAGES.includes(activePage)) {
+    const enterApp = () => setActivePage(doctor ? 'dashboard' : 'login');
     switch (activePage) {
-      case 'about': return <AboutPage onNavigate={setActivePage} onEnterApp={() => setActivePage(doctor ? 'dashboard' : 'login')} />;
-      case 'features': return <FeaturesPage onNavigate={setActivePage} onEnterApp={() => setActivePage(doctor ? 'dashboard' : 'login')} />;
-      case 'how-it-works': return <HowItWorksPage onNavigate={setActivePage} onEnterApp={() => setActivePage(doctor ? 'dashboard' : 'login')} />;
-      case 'research': return <ResearchPage onNavigate={setActivePage} onEnterApp={() => setActivePage(doctor ? 'dashboard' : 'login')} />;
-      case 'contact': return <ContactPage onNavigate={setActivePage} onEnterApp={() => setActivePage(doctor ? 'dashboard' : 'login')} />;
-      default: return <LandingPage onNavigate={setActivePage} onEnterApp={() => setActivePage(doctor ? 'dashboard' : 'login')} />;
+      case 'about': return <AboutPage onNavigate={setActivePage} onEnterApp={enterApp} doctor={doctor} onLogout={handleLogout} />;
+      case 'features': return <FeaturesPage onNavigate={setActivePage} onEnterApp={enterApp} doctor={doctor} onLogout={handleLogout} />;
+      case 'how-it-works': return <HowItWorksPage onNavigate={setActivePage} onEnterApp={enterApp} doctor={doctor} onLogout={handleLogout} />;
+      case 'research': return <ResearchPage onNavigate={setActivePage} onEnterApp={enterApp} doctor={doctor} onLogout={handleLogout} />;
+      case 'contact': return <ContactPage onNavigate={setActivePage} onEnterApp={enterApp} doctor={doctor} onLogout={handleLogout} />;
+      default: return <LandingPage onNavigate={setActivePage} onEnterApp={enterApp} doctor={doctor} onLogout={handleLogout} />;
     }
   }
 
@@ -211,6 +232,11 @@ export default function App() {
       case 'forgot-password': return <ForgotPasswordPage onNavigate={setActivePage} />;
       default: return <LoginPage onLogin={handleLogin} onNavigate={setActivePage} />;
     }
+  }
+
+  // Require authentication for application routes without mutating state during render
+  if (!doctor) {
+    return <LoginPage onLogin={handleLogin} onNavigate={setActivePage} />;
   }
 
   // APPLICATION ROUTING (Sidebar Layout)
@@ -228,12 +254,10 @@ export default function App() {
       case 'reports': return <ReportsListPage onNavigate={setActivePage} onSelectReport={setSelectedReportId} />;
       case 'upload': return <ReportUploadPage onNavigate={setActivePage} onStartAnalysis={handleStartAnalysis} />;
       case 'extraction': return <ReportExtractionPage reportId={selectedReportId} onNavigate={setActivePage} />;
-      case 'analysis': return <AnalysisProgressPage reportId={selectedReportId} onComplete={() => setActivePage('extraction')} />;
       case 'predictions': return <PredictionPage reportId={selectedReportId} onNavigate={setActivePage} />;
       case 'xai': return <ExplainabilityPage reportId={selectedReportId} predictionId={`PRED-${selectedReportId}`} onNavigate={setActivePage} />;
       case 'evidence': return <EvidencePage reportId={selectedReportId} predictionId={`PRED-${selectedReportId}`} onNavigate={setActivePage} />;
       case 'risk-uncertainty': return <RiskUncertaintyPage reportId={selectedReportId} onNavigate={setActivePage} />;
-      case 'trends': return <TrendsPage patientId={selectedPatientId} onNavigate={setActivePage} />;
       case 'clinical-report': return <ClinicalReportPage reportId={selectedReportId} onNavigate={setActivePage} />;
       case 'review': return <DoctorReviewPage reportId={selectedReportId} doctor={doctor} notify={showNotification} onNavigate={setActivePage} />;
       case 'history': return <HistoryPage onNavigate={setActivePage} />;

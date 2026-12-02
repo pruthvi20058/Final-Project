@@ -14,6 +14,40 @@ export default function ReportUploadPage({ onNavigate, onStartAnalysis }) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadStage, setUploadStage] = useState('Uploading file...');
+
+  // Downscale oversized smartphone/camera images (> 1600px) in-browser before upload
+  // so Render's low-CPU container completes OCR quickly instead of hitting 504 timeouts.
+  const prepareImageForUpload = async (inputFile) => {
+    if (!inputFile || !inputFile.type || !inputFile.type.startsWith('image/')) {
+      return inputFile;
+    }
+    try {
+      const bitmap = await new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(inputFile);
+        img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+        img.onerror = (e) => { URL.revokeObjectURL(url); reject(e); };
+        img.src = url;
+      });
+      const maxDim = 2200;
+      if (bitmap.width <= 2400 && bitmap.height <= 2400) {
+        return inputFile;
+      }
+      const scale = Math.min(maxDim / bitmap.width, maxDim / bitmap.height);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 0.92));
+      if (!blob || blob.size >= inputFile.size) return inputFile;
+      const baseName = inputFile.name.replace(/\.[^.]+$/, '') || 'report';
+      return new File([blob], `${baseName}.png`, { type: 'image/png' });
+    } catch {
+      return inputFile;
+    }
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -56,24 +90,55 @@ export default function ReportUploadPage({ onNavigate, onStartAnalysis }) {
     }
 
     setIsAnalyzing(true);
+    let progressTimer = null;
     try {
-      setUploadProgress(10); // File selected, uploading
+      setUploadStage('Optimizing document & uploading...');
+      setUploadProgress(15);
+      const uploadFile = await prepareImageForUpload(file);
 
-      const result = await reportService.upload({
-        file,
-        patientId,
-        disease,
-        symptoms,
-        history
-      });
+      setUploadProgress(30);
+      setUploadStage('Extracting laboratory values via OCR...');
+      progressTimer = setInterval(() => {
+        setUploadProgress(prev => (prev < 88 ? prev + 6 : prev));
+      }, 1500);
 
-      setUploadProgress(100); // Upload complete
+      let result;
+      try {
+        result = await reportService.upload({
+          file: uploadFile,
+          patientId,
+          disease,
+          symptoms,
+          history
+        });
+      } catch (firstErr) {
+        // Retry once automatically on transient 502/503/504 cold-start or OCR warmup timeout
+        if (firstErr && (firstErr.status === 502 || firstErr.status === 503 || firstErr.status === 504)) {
+          setUploadStage('Backend waking up — retrying OCR upload...');
+          setUploadProgress(40);
+          await new Promise(r => setTimeout(r, 2000));
+          result = await reportService.upload({
+            file: uploadFile,
+            patientId,
+            disease,
+            symptoms,
+            history
+          });
+        } else {
+          throw firstErr;
+        }
+      }
+
+      clearInterval(progressTimer);
+      setUploadStage('Analysis complete!');
+      setUploadProgress(100);
 
       setIsAnalyzing(false);
       if (onStartAnalysis && result.report) {
         onStartAnalysis(result.report);
       }
     } catch (err) {
+      if (progressTimer) clearInterval(progressTimer);
       setIsAnalyzing(false);
       setUploadProgress(0);
       setErrorMessage(err.message || 'Unable to connect to the MediAgent backend server. Please check your connection.');
@@ -103,7 +168,7 @@ export default function ReportUploadPage({ onNavigate, onStartAnalysis }) {
       {isAnalyzing && (
         <div style={{ marginBottom: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-            <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Upload & Processing</span>
+            <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{uploadStage}</span>
             <span style={{ fontSize: '0.78rem', color: 'var(--text-primary)', fontWeight: 600 }}>{uploadProgress}%</span>
           </div>
           <div style={{

@@ -1,17 +1,39 @@
 // MediAgent Central API Service connected to Express Backend & Trained ML Pipeline
 
-// In production, VITE_API_URL is set to the Render backend URL.
-// No hardcoded production URLs — only VITE_API_URL or relative /api for dev proxy.
+// In production without VITE_API_URL, use same-origin /api so Vercel rewrites
+// proxy cleanly to the Render backend without browser CORS errors.
+// When VITE_API_URL is set, requests target that backend origin directly.
 const getApiBase = () => {
   if (import.meta.env.VITE_API_URL) {
     const raw = import.meta.env.VITE_API_URL.trim().replace(/\/+$/, '');
     return raw.endsWith('/api') ? raw : `${raw}/api`;
   }
-  // Development: use relative /api (Vite dev server proxies to localhost:3001)
   return '/api';
 };
 
-const API_BASE = getApiBase();
+export const API_BASE = getApiBase();
+
+/**
+ * Format an HTTP error response from auth/API endpoints into a clear message.
+ * Distinguishes static-host routing errors (e.g. HTTP 405 when VITE_API_URL is unset)
+ * and Render cold-start 502/503 responses from real backend credential or validation errors.
+ */
+export function formatHttpError(res, data, defaultMessage = 'Request failed') {
+  const apiMsg = typeof data?.error === 'string'
+    ? data.error
+    : (data?.error?.message || data?.message);
+  if (apiMsg) return apiMsg;
+  if (res.status === 502 || res.status === 503) {
+    return `Backend service is waking up or temporarily unavailable (HTTP ${res.status}). Please wait ~30 seconds and try again.`;
+  }
+  if (res.status === 405 || (res.status === 404 && API_BASE === '/api')) {
+    return `Backend API is not connected (HTTP ${res.status} at ${API_BASE}). Set VITE_API_URL to your Render backend URL in Vercel Environment Variables and redeploy.`;
+  }
+  if (res.status >= 500) {
+    return `Backend server error (HTTP ${res.status}). Please verify your Render backend service is running.`;
+  }
+  return defaultMessage;
+}
 
 // Clinical fallback data has been removed. The backend is the sole source of truth for
 // predictions, reports, XAI, evidence, and risk assessments. API failures now propagate
@@ -150,7 +172,7 @@ export const CLINICAL_ONTOLOGY = [
 ];
 
 // --- CENTRALIZED AUTHORITATIVE BACKEND REPORT SERVICE ---
-export const reportService = {
+const _rawReportService = {
   async upload(uploadPayload) {
     const file = uploadPayload instanceof File ? uploadPayload : uploadPayload.file;
     if (!file) {
@@ -175,8 +197,10 @@ export const reportService = {
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const errorMsg = data && data.error && data.error.message ? data.error.message : 'Upload failed';
-      throw new Error(errorMsg);
+      const errorMsg = formatHttpError(res, data, 'Upload failed');
+      const err = new Error(errorMsg);
+      err.status = res.status;
+      throw err;
     }
 
     return {
@@ -234,8 +258,209 @@ export const reportService = {
         modelReadiness: data.modelReadiness || (data.report && data.report.modelReadiness)
       },
       modelReadiness: data.modelReadiness || (data.report && data.report.modelReadiness),
-      prediction: data.prediction
+      prediction: data.prediction,
+      verificationStatus: data.verificationStatus || (data.report && data.report.status),
+      message: data.message
     };
+  }
+};
+
+export const reportService = {
+  ..._rawReportService,
+
+  async upload(uploadPayload) {
+    if (!uploadPayload || !uploadPayload.file) {
+      return _rawReportService.upload(uploadPayload);
+    }
+    const { optimizeImageForUpload, extractReportViaClientOcr, isImageReportFile } =
+      await import('./clientOcrFallback.js');
+    const { saveSessionReport, computeLocalModelReadiness } =
+      await import('./sessionReportFallback.js');
+
+    const preparedFile = await optimizeImageForUpload(uploadPayload.file);
+    const canFallbackOcr = isImageReportFile(uploadPayload.file);
+    const timeoutMs = Number(uploadPayload.serverTimeoutMs) || 28000;
+
+    let timerId = null;
+    const runServerUpload = _rawReportService.upload({
+      ...uploadPayload,
+      file: preparedFile
+    });
+
+    const uploadPromise = canFallbackOcr
+      ? Promise.race([
+          runServerUpload,
+          new Promise((_, reject) => {
+            timerId = setTimeout(() => {
+              const tErr = new Error('Server OCR timed out');
+              tErr.code = 'CLIENT_TIMEOUT';
+              tErr.status = 504;
+              reject(tErr);
+            }, timeoutMs);
+          })
+        ]).finally(() => {
+          if (timerId) clearTimeout(timerId);
+        })
+      : runServerUpload;
+
+    try {
+      const res = await uploadPromise;
+      if (res && res.report) {
+        saveSessionReport({
+          ...res.report,
+          disease: res.report.disease || uploadPayload.disease || 'diabetes',
+          symptoms: res.report.symptoms || uploadPayload.symptoms || [],
+          patientAge: res.report.patientAge ?? uploadPayload.patientAge ?? null,
+          patientGender: res.report.patientGender || uploadPayload.patientGender || null,
+          modelReadiness: res.modelReadiness || res.report.modelReadiness
+        });
+      }
+      return res;
+    } catch (err) {
+      const isTimeoutOrTransient =
+        err &&
+        (err.status === 504 ||
+          err.status === 503 ||
+          err.status === 502 ||
+          err.status === 408 ||
+          err.code === 'CLIENT_TIMEOUT' ||
+          err.code === 'SERVICE_UNAVAILABLE' ||
+          /timed?\s*out|waking\s*up/i.test(err.message || ''));
+
+      if (!isTimeoutOrTransient) {
+        throw err;
+      }
+
+      const extracted = await extractReportViaClientOcr(preparedFile, uploadPayload);
+      const disease = String(uploadPayload.disease || 'diabetes').toLowerCase().trim();
+      const reportId = `REP-LOCAL-${Date.now().toString(36).toUpperCase()}`;
+      const localReport = {
+        id: reportId,
+        patientId: uploadPayload.patientId || null,
+        patientName: extracted.demographics?.patientName || 'Uploaded Patient',
+        patientAge: extracted.demographics?.age ?? null,
+        patientGender: extracted.demographics?.gender || null,
+        filename: uploadPayload.file.name || 'lab-report.png',
+        fileType: 'image',
+        uploadDate: new Date().toISOString().split('T')[0],
+        ocrConfidence: extracted.ocrConfidence,
+        ocrFallbackUsed: true,
+        rawOcrText: extracted.rawOcrText,
+        status: 'EXTRACTED_PENDING_VERIFICATION',
+        disease,
+        symptoms: Array.isArray(uploadPayload.symptoms) ? uploadPayload.symptoms : [],
+        chiefComplaint: uploadPayload.chiefComplaint || '',
+        labResults: extracted.labResults
+      };
+      const readiness = computeLocalModelReadiness(localReport, disease);
+      localReport.modelReadiness = readiness;
+      saveSessionReport(localReport);
+
+      return {
+        id: localReport.id,
+        status: 'uploaded',
+        report: localReport,
+        modelReadiness: readiness,
+        reportExtraction: {
+          status: 'CLIENT_OCR_FALLBACK',
+          rawOcrText: extracted.rawOcrText,
+          parsedCount: extracted.labResults.length
+        },
+        prediction: null
+      };
+    }
+  },
+
+  async list() {
+    const { listSessionReports, saveSessionReport } = await import('./sessionReportFallback.js');
+    const serverReports = await _rawReportService.list();
+    for (const rep of serverReports) {
+      saveSessionReport(rep);
+    }
+    const seen = new Set(serverReports.map((r) => r.id));
+    const localOnly = listSessionReports().filter((r) => !seen.has(r.id));
+    return [...localOnly, ...serverReports];
+  },
+
+  async getById(id, disease = null) {
+    if (!id) throw new Error('Report ID is required');
+    const { getSessionReportEntry, saveSessionReport, computeLocalModelReadiness, isSessionFallbackError } =
+      await import('./sessionReportFallback.js');
+
+    if (String(id).startsWith('REP-LOCAL-')) {
+      const entry = getSessionReportEntry(id);
+      if (!entry || !entry.report) {
+        const err = new Error('You do not have access to this report');
+        err.status = 403;
+        throw err;
+      }
+      const activeDisease = disease || entry.report.disease || 'diabetes';
+      return {
+        ...entry.report,
+        modelReadiness: computeLocalModelReadiness(entry.report, activeDisease)
+      };
+    }
+
+    try {
+      const report = await _rawReportService.getById(id, disease);
+      saveSessionReport(report);
+      return report;
+    } catch (err) {
+      if (isSessionFallbackError(err)) {
+        const entry = getSessionReportEntry(id);
+        if (entry && entry.report) {
+          const activeDisease = disease || entry.report.disease || 'diabetes';
+          return {
+            ...entry.report,
+            modelReadiness: computeLocalModelReadiness(entry.report, activeDisease)
+          };
+        }
+      }
+      throw err;
+    }
+  },
+
+  async updateLabResults(id, newLabResults, disease = 'diabetes') {
+    const { getSessionReportEntry, saveSessionReport, verifyAndPredictInSession, isSessionFallbackError } =
+      await import('./sessionReportFallback.js');
+
+    if (String(id).startsWith('REP-LOCAL-')) {
+      return await verifyAndPredictInSession(id, newLabResults, disease, request);
+    }
+
+    const entry = getSessionReportEntry(id);
+    let timerId = null;
+    try {
+      const serverPromise = _rawReportService.updateLabResults(id, newLabResults, disease);
+      const res = entry
+        ? await Promise.race([
+            serverPromise,
+            new Promise((_, reject) => {
+              timerId = setTimeout(() => {
+                const tErr = new Error('Verification request timed out');
+                tErr.status = 504;
+                tErr.code = 'CLIENT_TIMEOUT';
+                reject(tErr);
+              }, 12000);
+            })
+          ]).finally(() => {
+            if (timerId) clearTimeout(timerId);
+          })
+        : await serverPromise;
+
+      if (res && res.report) {
+        saveSessionReport(
+          res.report,
+          res.prediction ? { predictionsByDisease: { [disease]: res.prediction } } : {}
+        );
+      }
+      return res;
+    } catch (err) {
+      if (isSessionFallbackError(err) && entry && entry.report) {
+        return await verifyAndPredictInSession(id, newLabResults, disease, request);
+      }
+      throw err;
+    }
   }
 };
 
@@ -253,8 +478,36 @@ export const patientService = {
 export const predictionService = {
   async getPrediction(reportId, disease = 'diabetes') {
     if (!reportId) throw new Error('Report ID is required');
-    const query = disease ? `?disease=${encodeURIComponent(disease)}` : '';
-    const data = await request(`/reports/${reportId}/prediction${query}`);
+    const safeDisease = typeof disease === 'string' && disease.trim() ? disease.trim() : null;
+    const { getSessionReportEntry, runStatelessPrediction, isSessionFallbackError } =
+      await import('./sessionReportFallback.js');
+    if (String(reportId).startsWith('REP-LOCAL-')) {
+      const entry = getSessionReportEntry(reportId);
+      const dKey = String(safeDisease || entry?.report?.disease || 'diabetes').toLowerCase().trim();
+      if (entry && entry.predictionsByDisease && entry.predictionsByDisease[dKey]) {
+        return entry.predictionsByDisease[dKey];
+      }
+      const out = await runStatelessPrediction(entry?.report, dKey, request);
+      return out.prediction;
+    }
+    const query = safeDisease ? `?disease=${encodeURIComponent(safeDisease)}` : '';
+    let data;
+    try {
+      data = await request(`/reports/${reportId}/prediction${query}`);
+    } catch (err) {
+      if (isSessionFallbackError(err)) {
+        const entry = getSessionReportEntry(reportId);
+        if (entry && entry.report) {
+          const dKey = String(safeDisease || entry.report.disease || 'diabetes').toLowerCase().trim();
+          if (entry.predictionsByDisease && entry.predictionsByDisease[dKey]) {
+            return entry.predictionsByDisease[dKey];
+          }
+          const out = await runStatelessPrediction(entry.report, dKey, request);
+          return out.prediction;
+        }
+      }
+      throw err;
+    }
     // Pass through VERIFICATION_REQUIRED status so frontend can show verification gate
     if (data.status === 'VERIFICATION_REQUIRED') {
       return {
@@ -289,10 +542,29 @@ export const predictionService = {
 
   async predict(reportId, disease = 'diabetes') {
     if (!reportId) throw new Error('Report ID is required');
-    return await request(`/reports/${reportId}/predict`, {
-      method: 'POST',
-      body: JSON.stringify({ disease })
-    });
+    const safeDisease = typeof disease === 'string' && disease.trim() ? disease.trim() : 'diabetes';
+    const { getSessionReportEntry, runStatelessPrediction, isSessionFallbackError } =
+      await import('./sessionReportFallback.js');
+    if (String(reportId).startsWith('REP-LOCAL-')) {
+      const entry = getSessionReportEntry(reportId);
+      const out = await runStatelessPrediction(entry?.report, safeDisease, request);
+      return { success: true, status: 'SUCCESS', prediction: out.prediction, modelReadiness: out.readiness };
+    }
+    try {
+      return await request(`/reports/${reportId}/predict`, {
+        method: 'POST',
+        body: JSON.stringify({ disease: safeDisease })
+      });
+    } catch (err) {
+      if (isSessionFallbackError(err)) {
+        const entry = getSessionReportEntry(reportId);
+        if (entry && entry.report) {
+          const out = await runStatelessPrediction(entry.report, safeDisease, request);
+          return { success: true, status: 'SUCCESS', prediction: out.prediction, modelReadiness: out.readiness };
+        }
+      }
+      throw err;
+    }
   },
 
   async getXAI(predictionIdOrReportId, disease = null) {
@@ -596,18 +868,101 @@ export const healthCompanionService = {
     const data = await request(url);
     return data.medicines || [];
   },
-  async identifyMedicineFromImage(file) {
-    const formData = new FormData();
-    formData.append('image', file);
-    const res = await fetch(`${API_BASE}/health-companion/medicines/identify-image`, {
+  async sendChat(payload) {
+    const data = await request('/health-companion/chat', {
       method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    if (data && data.success === false) {
+      throw new Error(typeof data.error === 'string' ? data.error : data.error?.message || data.message || 'Error retrieving health response.');
+    }
+    return data;
+  },
+  async transcribeVoice(audioBlob, language = 'en', filename = 'recording.webm') {
+    const formData = new FormData();
+    formData.append('audio', audioBlob, filename);
+    formData.append('language', language);
+    const token = getAuthToken();
+    const res = await fetch(`${API_BASE}/health-companion/voice/transcribe`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: formData
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) {
-      throw new Error(data.error || data.message || 'Failed to analyze medicine packaging image.');
+      throw new Error(formatHttpError(res, data, 'Speech transcription failed.'));
     }
     return data;
+  },
+  async synthesizeVoice(text, language = 'en') {
+    return request('/health-companion/voice/synthesize', {
+      method: 'POST',
+      body: JSON.stringify({ text, language })
+    });
+  },
+  async identifyMedicineFromImage(file) {
+    const formData = new FormData();
+    formData.append('image', file);
+    const token = getAuthToken();
+    const res = await fetch(`${API_BASE}/health-companion/medicines/identify-image`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: formData
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(formatHttpError(res, data, 'Failed to analyze medicine packaging image.'));
+    }
+    return data;
+  }
+};
+
+export const sessionFallbackService = {
+  async clearCache() {
+    const { clearSessionReportCache } = await import('./sessionReportFallback.js');
+    clearSessionReportCache();
+  },
+  async getXAI(reportId, disease = null) {
+    const { resolveXaiWithFallback } = await import('./sessionReportFallback.js');
+    return resolveXaiWithFallback(
+      reportId,
+      disease,
+      (id, d) => predictionService.getXAI(id, d),
+      request
+    );
+  },
+  async getEvidence(reportId, disease = null) {
+    const { resolveEvidenceWithFallback } = await import('./sessionReportFallback.js');
+    return resolveEvidenceWithFallback(
+      reportId,
+      disease,
+      (id) => evidenceService.getEvidence(id),
+      request
+    );
+  },
+  async getRiskAssessment(reportId) {
+    const { resolveRiskAssessmentWithFallback } = await import('./sessionReportFallback.js');
+    return resolveRiskAssessmentWithFallback(
+      reportId,
+      (id) => riskService.getRiskAssessment(id),
+      request
+    );
+  },
+  async getRiskSummary(reportId) {
+    const { resolveRiskSummaryWithFallback } = await import('./sessionReportFallback.js');
+    return resolveRiskSummaryWithFallback(
+      reportId,
+      (id) => riskService.getRiskAssessment(id),
+      request
+    );
+  },
+  async submitReview(payload) {
+    const { submitReviewWithFallback } = await import('./sessionReportFallback.js');
+    return submitReviewWithFallback(payload, (p) => reviewService.submitReview(p));
   }
 };
 

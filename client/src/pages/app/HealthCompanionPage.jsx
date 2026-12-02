@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { healthCompanionService } from '../../services/api';
 
 const SUPPORTED_LANGUAGES = [
   { code: 'en', name: 'English' },
@@ -137,18 +138,7 @@ export default function HealthCompanionPage({ onNavigate }) {
     setIsProcessing(true);
     setErrorMessage(null);
     try {
-      const formData = new FormData();
-      formData.append('audio', audioBlob, 'rec.webm');
-      formData.append('language', selectedLanguage);
-
-      const res = await fetch('/api/health-companion/voice/transcribe', {
-        method: 'POST',
-        body: formData
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.message || 'Speech transcription failed');
-      }
+      const data = await healthCompanionService.transcribeVoice(audioBlob, selectedLanguage, 'rec.webm');
 
       if (data.language && data.language !== selectedLanguage) {
         setSelectedLanguage(data.language);
@@ -179,19 +169,12 @@ export default function HealthCompanionPage({ onNavigate }) {
     setErrorMessage(null);
 
     try {
-      const res = await fetch('/api/health-companion/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId,
-          message: query.trim(),
-          preferredLanguage: selectedLanguage,
-          generateVoice: fromVoice
-        })
+      const data = await healthCompanionService.sendChat({
+        sessionId,
+        message: query.trim(),
+        preferredLanguage: selectedLanguage,
+        generateVoice: fromVoice
       });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Chat request failed');
 
       const asstMsg = {
         id: data.messageId || `asst_${Date.now()}`,
@@ -227,12 +210,7 @@ export default function HealthCompanionPage({ onNavigate }) {
   const readAloud = async (text) => {
     try {
       setIsProcessing(true);
-      const res = await fetch('/api/health-companion/voice/synthesize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language: selectedLanguage })
-      });
-      const data = await res.json();
+      const data = await healthCompanionService.synthesizeVoice(text, selectedLanguage);
       if (data.success && data.audio_url) {
         playAudio(data.audio_url);
       }
@@ -246,7 +224,7 @@ export default function HealthCompanionPage({ onNavigate }) {
   const clearChat = async () => {
     if (window.confirm('Clear health companion conversation history?')) {
       try {
-        await fetch(`/api/health-companion/chat/sessions/${sessionId}`, { method: 'DELETE' });
+        await healthCompanionService.deleteChatSession(sessionId);
       } catch {}
       setMessages([
         {

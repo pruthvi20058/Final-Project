@@ -1,3 +1,7 @@
+const { validateEnv } = require('./utils/envValidator');
+// Validate and provision required environment variables before starting and importing services
+validateEnv();
+
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -11,10 +15,6 @@ const { vectorSearch } = require('./knowledge/medicalKB');
 const { authenticateToken, optionalAuth } = require('./middleware/auth');
 const { correlationIdMiddleware } = require('./middleware/correlation');
 const logger = require('./utils/logger');
-const { validateEnv } = require('./utils/envValidator');
-
-// Validate required environment variables before starting
-validateEnv();
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -42,10 +42,23 @@ app.use(helmet({
 // In development, reflect the request origin to support preview proxies
 // and live preview environments where the frontend URL differs from localhost
 const corsOptions = {
-  origin: process.env.NODE_ENV === 'development' ? true : (process.env.CORS_ORIGIN || false),
+  origin: (origin, callback) => {
+    // Allow non-browser requests (mobile, server-to-server, curl)
+    if (!origin) return callback(null, true);
+    if (process.env.NODE_ENV === 'development') return callback(null, true);
+    const configured = (process.env.CORS_ORIGIN || '*').split(',').map(s => s.trim()).filter(Boolean);
+    if (configured.includes('*') || configured.includes(origin)) {
+      return callback(null, true);
+    }
+    // Automatically allow any Vercel deployment domain (*.vercel.app) or localhost
+    if (/\.vercel\.app$/.test(origin) || /localhost|127\.0\.0\.1/.test(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error(`Not allowed by CORS policy: ${origin}`));
+  },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-correlation-id'],
 };
 app.use(cors(corsOptions));
 
@@ -76,9 +89,12 @@ app.use('/api/auth/register', authLimiter);
 
 app.use(correlationIdMiddleware);
 
-// Request timeout middleware — prevent hung requests from holding connections
+// Request timeout middleware — allow longer window for OCR uploads & ML inference
 app.use((req, res, next) => {
-  const timeoutMs = parseInt(process.env.ML_INFERENCE_TIMEOUT_MS || '30000', 10);
+  const isHeavyRoute = /^\/api\/(reports\/upload|reports\/[^/]+\/(predict|lab-results)|ml|orchestrator)/.test(req.originalUrl);
+  const timeoutMs = isHeavyRoute
+    ? parseInt(process.env.ML_UPLOAD_TIMEOUT_MS || '120000', 10)
+    : parseInt(process.env.ML_INFERENCE_TIMEOUT_MS || '30000', 10);
   const timer = setTimeout(() => {
     if (!res.headersSent) {
       req.log?.warn('Request timeout', { endpoint: req.originalUrl, timeoutMs });
@@ -567,6 +583,18 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   console.log('📡 API endpoints ready');
   console.log('🔐 Authentication middleware active');
   console.log('🤖 Agent pipeline initialized\n');
+
+  // Pre-warm shared Tesseract OCR worker in background so first upload does not block on WASM/eng init
+  if (process.env.NODE_ENV !== 'test') {
+    setTimeout(() => {
+      try {
+        const { getOrCreateTesseractWorker } = require('./services/reportParser');
+        getOrCreateTesseractWorker()
+          .then(() => console.log('🔍 Tesseract OCR worker pre-warmed and ready'))
+          .catch((e) => console.warn('[OCR Warmup] Deferred init warning:', e.message));
+      } catch {}
+    }, 1500);
+  }
 });
 
 // ---------------------------------------------------------------------------

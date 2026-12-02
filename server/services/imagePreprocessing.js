@@ -72,7 +72,22 @@ async function preprocessImage(inputBuffer, options = {}) {
     steps.push('exif-orientation:none');
   }
 
-  // 2. Flatten transparency / remove alpha channel
+  // 2. Bound oversized mobile/scanner photos (> 2400px) to max 2200px on longest side
+  // Preserves crisp text on standard reports while preventing multi-minute Tesseract stalls on 12MP camera photos.
+  if (
+    (originalMeta.width && originalMeta.width > 2400) ||
+    (originalMeta.height && originalMeta.height > 2400)
+  ) {
+    pipeline = pipeline.resize({
+      width: 2200,
+      height: 2200,
+      fit: 'inside',
+      withoutEnlargement: true,
+    });
+    steps.push('resize:max-2200px-inside');
+  }
+
+  // 3. Flatten transparency / remove alpha channel
   if (profile.flatten) {
     pipeline = pipeline.flatten({ background: { r: 255, g: 255, b: 255 } });
     steps.push('flatten:white-background');
